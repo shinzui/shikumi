@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-11-26
+* **Update**: IR-6 requests evaluate competing actant explanations against a pinned evidence selection.
+
 ## 2026-11-19
 * **Update**: IR-2 implementation has landed in shikumi-evidence 0.1.0.0 and shikumi-optimize 0.4.0.0 (unreleased), with the UC-7 fixture and the jitsurei-evidence example; release is pending, so IR-2 stays open.
 

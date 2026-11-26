@@ -13,3 +13,5 @@ okf_version: "0.2"
 - [Add production-evidence optimization and promotion reports to Shikumi](production-evidence-optimization.md) - Produce sealed evidence datasets and auditable candidate-versus-baseline promotion reports.
 - [Ship the MCP-to-ToolRegistry adapter](ship-the-mcp-to-tool-registry-adapter.md) - Implement and release Shikumi's planned dynamic-tool adapter so Baikai MCP tools enter the same bounded ToolRegistry and ReAct dispatch path as native tools.
 - [Support streamed judgment programs with typed result parity](support-streamed-judgment-programs-with-typed-result-parity.md) - Support decision outputs through the public streaming runner and router while preserving complete-call derivation settings, structured answers, and acknowledged attempt evidence.
+
+- [IR-6 — Evaluate competing actant explanations against a pinned evidence selection](shikumi-criticized-proposals.md)
