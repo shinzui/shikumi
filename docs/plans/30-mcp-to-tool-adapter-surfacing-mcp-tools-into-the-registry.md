@@ -6,6 +6,13 @@ kind: exec-plan
 created_at: 2026-06-27T17:57:56Z
 intention: "intention_01kw53nf6hez4va3gyhwbh03zv"
 master_plan: "mori://shinzui/baikai/masterplans/6-mcp-support-across-the-agent-stack"
+provenance:
+  revisions:
+    - model: "gpt-6.2-astra"
+      harness: "codex-cli"
+      at: 2026-11-30T21:39:03Z
+      mode: "update"
+      note: "Reconcile the delivered rich-output seam, current notification protocol and remote consumer handoff."
 ---
 
 # MCP-to-Tool adapter surfacing MCP tools into the registry
@@ -16,14 +23,14 @@ This ExecPlan is a living document. Maintain implementation evidence and distill
 ## Purpose / Big Picture
 
 
-A caller with a live MCP connection will discover remote tools, register them beside typed Haskell tools, and let a ReAct agent invoke them. MCP means Model Context Protocol, the wire protocol through which a tool server advertises schemas and accepts JSON calls. Successful text, structured JSON, mixed content and model-visible errors will survive adaptation. Replacing a server's tool list will never remove another server's tools or silently overwrite a local tool.
+A caller with a live MCP connection will discover remote tools, register them beside typed Haskell tools, and let a ReAct agent invoke them. MCP means Model Context Protocol, the wire protocol through which a tool server advertises schemas and accepts JSON calls. Successful text, structured JSON (including present null), mixed content and model-visible errors will survive adaptation. Replacing a server's tool list will never remove another server's tools or silently overwrite a local tool.
 
 This remains child C5 of `mori://shinzui/baikai/masterplans/6-mcp-support-across-the-agent-stack`, with its existing intention. `docs/masterplans/10-dspy-informed-optimizer-and-agent-evolution.md` tracks it as an external workstream; it does not reparent it.
 
 ## Progress
 
 
-- [ ] Verify released Baikai MCP transport/discovery APIs and complete local plan 54's generic tool-output seam.
+- [ ] Verify released Baikai MCP transport/discovery APIs against local plan 54's delivered generic tool-output seam.
 - [ ] Implement faithful single-tool adaptation and collision validation.
 - [ ] Implement owned registry discovery, registration and refresh.
 - [ ] Verify complete ReAct invocation and structured/error results, wire package/docs, and distill ADR decisions.
@@ -56,7 +63,7 @@ Implementation has not started. This revision makes the pending dependencies and
 ## Context and Orientation
 
 
-`shikumi-tools/src/Shikumi/Tool.hs` currently defines typed `Tool i o`, heterogeneous `SomeTool`, a name-keyed `ToolRegistry`, and `runToolCall` returning `Either ToolError Text` in the `LLM`/`Error ShikumiError` effect row. `shikumi-tools/src/Shikumi/Agent/ReAct.hs` dispatches these tools. The completed local plan 54 must first add `Shikumi.Tool.Output.ToolOutput`, a dynamic tool constructor and rich dispatch, while keeping text projections for legacy clients.
+`shikumi-tools/src/Shikumi/Tool.hs` exposes `mkDynTool` and `runToolCallOutput`. `shikumi-tools/src/Shikumi/Tool/Output.hs` preserves structured content and extension blocks. The generic tool-output prerequisite is complete. See [its acceptance evidence](54-add-structured-resumable-react-history.md).
 
 Mori identifies the provider dependency as `mori://shinzui/baikai`; curated documentation is `mori://shinzui/baikai/docs/tools`. Core `ToolResult` can carry text/image blocks and an error flag, but current provider mappings reject image tool results. The shared shikumi output representation also stores `structuredContent :: Maybe Value` and `extensionBlocks :: [Value]`. This is why the adapter must not promise universal multimedia delivery. Source artifact URI coverage is pending: the corresponding Baikai files are project-relative `baikai/src/Baikai/Message.hs` and `baikai/src/Baikai/Content.hs` under canonical project `mori://shinzui/baikai`.
 
@@ -70,7 +77,7 @@ Hard external dependencies are `mori://shinzui/baikai/plans/30-mcp-transport-and
 
 Resolve both external plans with Mori, read their delivered source and verify the package version on Hackage against upstream release tags before selecting any bound. Require actual exported MCP types and functions for connection name, listing, invocation, native name, input schema, optional description, content blocks, optional structured content and error flag. If structured content is absent, report that external dependency as incomplete and do not claim full acceptance. Do not expose production imports that require a test-only shim. Independent pure name/projection helpers can be developed without falsely marking the transport dependency complete.
 
-After local plan 54 is complete, create `shikumi-tools/src/Shikumi/Tool/Mcp.hs`. `mcpToolFor` accepts a server identity, advertised real tool value and a bound invocation closure. Pass original arguments/native names unchanged; use `mkDynTool` for runtime schemas. Map normal content into `ToolOutput`, preserve structured JSON as its own field, keep unsupported original blocks as JSON extension values, and preserve error flags even when content is empty. Remote errors become a rich error result visible to the model; malformed arguments remain `ToolError`. Transport failures become `ShikumiError` without replaying the tool. Add `shikumi-tools/test/McpAdapterSpec.hs` using real dependency types with scripted closures. One successful text result, one structured-only result and one error result must pass the package test command below.
+Create `shikumi-tools/src/Shikumi/Tool/Mcp.hs`. `mcpToolFor` accepts a server identity, advertised real tool value and a bound invocation closure. Pass original arguments/native names unchanged; use `mkDynTool` for runtime schemas. Map normal content into `ToolOutput`, preserve structured JSON as its own field, keep unsupported original blocks as JSON extension values, and preserve error flags even when content is empty. Remote errors become a rich error result visible to the model; malformed arguments remain `ToolError`. Transport failures become `ShikumiError` without replaying the tool. Add `shikumi-tools/test/McpAdapterSpec.hs` using real dependency types with scripted closures. One successful text result, one structured-only result and one error result must pass the package test command below.
 
 ### Milestone 2: checked names and exact ownership
 
@@ -84,14 +91,14 @@ Introduce opaque `McpRegistry` containing the materialized `ToolRegistry`, immut
 
 Implement `mcpToolsFrom` as the connection-free seam over actual advertised types, and `mcpTools` as the listing wrapper. Implement registration and refresh against `McpRegistry`. Discover and validate the complete replacement set before returning a new registry. Refresh replaces only the exact server entry in the ownership map; unrelated tools remain intact. A discovery failure returns an error with the previous handle untouched. Multiple calls with identical discovery produce the same public names and ownership state.
 
-A caller supplies the live connection; this module never opens or closes it. The external runner observes `tools/list_changed` and invokes refresh between agent turns. It may then start a new validated agent session with the new schemas; do not mutate schemas inside a checkpointed ReAct session. Verify removed tools disappear, retained/new tools behave correctly, and similarly named servers and ordinary local tools remain untouched.
+A caller supplies the live connection; this module never opens or closes it. For MCP 2026-07-28 a caller may opt into `subscriptions/listen` and receive `notifications/tools/list_changed`, or explicitly request fresh discovery. Only replace a registry between sessions. The declared-tool consumer discovers under fresh authority per page, binds approved native descriptors through the single-tool seam and keeps its overlay names and pinned schema. It may then start a new validated agent session with the new schemas; do not mutate schemas inside a checkpointed ReAct session. Verify removed tools disappear, retained/new tools behave correctly, and similarly named servers and ordinary local tools remain untouched.
 
 ### Milestone 4: integration, documentation and consumer contract
 
 
 Expose `Shikumi.Tool.Mcp`, register McpAdapterSpec in `shikumi-tools/shikumi-tools.cabal` and the existing test entry point, and adjust dependencies only after release verification. Run a real scripted ReAct conversation using the shared rich dispatch/session API: discover `echo` and `add`, invoke prefixed `echo`, inspect its preserved native arguments and structured result in the next model request, and submit a typed answer. Test recoverable server error versus bubbling transport failure and ensure an uncertain failed call executes once.
 
-Document a complete connection-owned usage example and refresh flow under `docs/user/`. Coordinate the handle-returning interface with dependent `mori://shinzui/shikigami/plans/12-per-agent-mcp-server-declaration-in-agent-dhall`; the original proposed bare-registry signature cannot safely support ownership. Record that required consumer adjustment in the external master plan during implementation when that work is authorized. Complete local tests and full build before declaring this adapter ready.
+Document a complete connection-owned usage example and refresh flow under `docs/user/`. Coordinate the handle-returning interface with dependent `mori://shinzui/shikigami/plans/142-run-approved-remote-mcp-tools-through-the-existing-declared-tool-provider`; the original proposed bare-registry signature cannot safely support ownership. Record that required consumer adjustment in the external master plan during implementation when that work is authorized. Complete local tests and full build before declaring this adapter ready.
 
 ## Concrete Steps
 
@@ -99,7 +106,6 @@ Document a complete connection-owned usage example and refresh flow under `docs/
 Run from the repository root:
 
 ```bash
-cd /Users/shinzui/Keikaku/bokuno/shikumi
 mori registry show shinzui/baikai --full
 mori registry docs shinzui/baikai
 mori path mori://shinzui/baikai/plans/30-mcp-transport-and-json-rpc-client-core
@@ -130,10 +136,12 @@ The hard local prerequisite is `docs/plans/54-add-structured-resumable-react-his
 
 External C1/C2 must provide an opaque connection, exact server identity, `listTools`, `callTool`, advertised input schema, native names, result content/structuredContent/error flag and typed transport failures. Confirm final symbols against their source rather than treating proposed `Baikai.Mcp.Client`/`Baikai.Mcp.Tool` names as implemented. The adapter must expose `McpAdapterError` for collision, discovery and configuration errors; `mcpToolFor` and `mcpToolsFrom` accept connection-bound calls for hermetic tests.
 
-Delivered lifecycle functions are `newMcpRegistry :: ToolRegistry -> McpRegistry`, `mcpRegistryTools :: McpRegistry -> ToolRegistry`, `registerMcpTools :: McpConnection -> McpRegistry -> IO (Either McpAdapterError McpRegistry)` and `refreshMcpTools` with the same type. `McpConnection` denotes the actual upstream opaque type once delivered. This explicit signature change replaces the original unsafe bare-registry refresh contract. `mcpToolsFrom` returns checked tool descriptors with native/public identities, and `mcpToolFor` returns either an adapter error or a dynamic tool.
+The planned lifecycle functions are `newMcpRegistry :: ToolRegistry -> McpRegistry`, `mcpRegistryTools :: McpRegistry -> ToolRegistry`, `registerMcpTools :: McpConnection -> McpRegistry -> IO (Either McpAdapterError McpRegistry)` and `refreshMcpTools` with the same type. `McpConnection` denotes the actual upstream opaque type once delivered. The returned handle makes the ownership map available on the next refresh. `mcpToolsFrom` returns checked tool descriptors with native/public identities, and `mcpToolFor` returns either an adapter error or a dynamic tool.
 
-Use existing `aeson`, `text`, `containers`, `vector`, `effectful` and Baikai dependencies. Keep arbitrary IO embedding isolated to invoking the caller-owned connection and translate synchronous transport faults consistently; never catch asynchronous cancellation indiscriminately. The external declaration-layer consumer remains `mori://shinzui/shikigami/plans/12-per-agent-mcp-server-declaration-in-agent-dhall`.
+Use existing `aeson`, `text`, `containers`, `vector`, `effectful` and Baikai dependencies. Keep arbitrary IO embedding isolated to invoking the caller-owned connection and translate synchronous transport faults consistently; never catch asynchronous cancellation indiscriminately. The external declaration-layer consumer remains `mori://shinzui/shikigami/plans/142-run-approved-remote-mcp-tools-through-the-existing-declared-tool-provider`.
 
 Revision (2026-09-06): refreshed the entire pending plan against current source, retained intention and external master identity using canonical Mori URIs, moved generic output ownership to plan 54, preserved structured results, replaced unsafe name/refresh assumptions with explicit ownership, and removed the speculative shim/release-bound pathway.
 
 Revision (2026-09-06): linked the newly bootstrapped ADR bundle and its authoring/check contract; implementation status is unchanged.
+
+Revision (2026-11-30). Confirmed the rich-output dependency is delivered and aligned discovery and the remote consumer with the July protocol and the existing declared-tool provider.
