@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Added
+
+- `Shikumi.Tool.Mcp` adapts Model Context Protocol tools from
+  `mori://shinzui/baikai/packages/baikai-mcp` `^>=0.1.0.0` as dynamic tools named
+  `mcp__<server>__<tool>`. Each tool forwards native names and arguments unchanged,
+  keeps text, images, structured content and other blocks, and keeps tool errors
+  model-visible. Every other failure ends the loop with a non-retryable
+  `ProviderError`, and no call is retried. An immutable `McpRegistry` tracks which
+  server owns each name. It rejects collisions before any change and refreshes one
+  server at a time.
+- `mkDynToolWith` and `DynErrorPolicy`: `PropagateErrors` lets every error a dynamic
+  tool throws end the loop.
+
+### Changed (breaking)
+
+- `SomeTool`'s `DynTool` constructor gains a `DynErrorPolicy` field. `mkDynTool` is
+  unchanged.
+
 ## 0.4.2.2 — 2026-11-23
 
 ### Changed

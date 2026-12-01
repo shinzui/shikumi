@@ -13,6 +13,11 @@ provenance:
       at: 2026-11-30T21:39:03Z
       mode: "update"
       note: "Reconcile the delivered rich-output seam, current notification protocol and remote consumer handoff."
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-01T05:55:05Z
+      mode: "implement"
+      note: "Implemented the MCP adapter, dynamic error policy and owned registry against baikai-mcp 0.1.0.0; release pending"
 ---
 
 # MCP-to-Tool adapter surfacing MCP tools into the registry
@@ -30,10 +35,11 @@ This remains child C5 of `mori://shinzui/baikai/masterplans/6-mcp-support-across
 ## Progress
 
 
-- [ ] Verify released Baikai MCP transport/discovery APIs against local plan 54's delivered generic tool-output seam.
-- [ ] Implement faithful single-tool adaptation and collision validation.
-- [ ] Implement owned registry discovery, registration and refresh.
-- [ ] Verify complete ReAct invocation and structured/error results, wire package/docs, and distill ADR decisions.
+- [x] (2026-11-30) Verify released Baikai MCP transport/discovery APIs against local plan 54's delivered generic tool-output seam. `baikai-mcp` 0.1.0.0 is on Hackage (tag `baikai-mcp-0.1.0.0`), and the build resolves it from Hackage.
+- [x] (2026-11-30) Implement faithful single-tool adaptation and collision validation.
+- [x] (2026-11-30) Implement owned registry discovery, registration and refresh.
+- [x] (2026-11-30) Verify complete ReAct invocation and structured/error results, wire package/docs, and distill ADR decisions. All 180 `shikumi-tools` tests pass, `cabal build all` succeeds, and ADR-18 is recorded.
+- [ ] Tag and publish `shikumi-tools` 0.5.0.0 (needs the owner's confirmation), then hand off to the Shikigami consumer.
 
 ## Surprises & Discoveries
 
@@ -41,6 +47,12 @@ This remains child C5 of `mori://shinzui/baikai/masterplans/6-mcp-support-across
 2026-09-06 planning review: no `Baikai.Mcp` implementation was found in the Mori-located Baikai source. The existing plan assumed version bounds `>=0.2 && <0.3`; the actual shikumi-tools bound is `>=0.6 && <0.7`. Implementation remains pending external APIs, rather than being validated by a fake library shim.
 
 2026-09-06 planning review: sanitization and truncation can merge distinct names, and prefix-based deletion cannot establish server ownership. The original collision-free claim was incorrect; explicit ownership and collision rejection replace it.
+
+2026-11-30: dispatch could not let a transport failure escape. `runErasedOutput` turned every non-infrastructure `ShikumiError` a dynamic body threw into a `ToolRunFailed` observation, and `isInfraToolError` recognizes only budget and context-window exhaustion. A thrown MCP failure would therefore have become a model-visible "tool failed" line, inviting the model to repeat an uncertain call. Fixed with a per-tool `DynErrorPolicy` (see the Decision Log); this is a breaking change to `SomeTool`'s exported constructor.
+
+2026-11-30: `ProviderError` with a retryable Baikai category counts as transient (`isTransient`). Reusing the client's underlying transport error (often `TransientError`) would let an outer retry of the program replay the tool. The adapter builds its own `OtherError`.
+
+2026-11-30: a tools/call request on the wire carries the protocol `_meta` beside `name` and `arguments`. The real-connection test compares the parameters without it.
 
 ## Decision Log
 
@@ -55,10 +67,26 @@ Decision (2026-09-06, supersedes original result flattening): preserve structure
 
 Decision (2026-09-06, supersedes original naming/refresh assumptions): reject collisions before changing a registry and retain exact ownership in an opaque MCP registry handle. Truncated names are not evidence of ownership. No fake `Baikai.Mcp` library or inferred release bound is acceptable.
 
+Decision (2026-11-30): `SomeTool`'s dynamic constructor carries a `DynErrorPolicy`. `mkDynTool` keeps the typed-tool policy; `mkDynToolWith PropagateErrors` lets every thrown error escape dispatch. The alternatives were rejected: widening `isInfraToolError` would change typed tools, a new `ShikumiError` constructor would force a core release, and a Haskell exception would leave the typed error channel. `shikumi-tools` becomes 0.5.0.0.
+
+Decision (2026-11-30): only a completed result and argument problems are observations. A completed result, including `isError`, becomes a `ToolOutput`. Arguments that are not an object, or that the client cannot mirror into headers, become `ToolArgsInvalid`. Every other outcome raises a non-retryable `ProviderError` naming the public and native tool and the delivery state: a request failure in any delivery state, descriptor drift (`-32020`), an output schema violation or an unverifiable output, a malformed result, or an unfinished interim result. This follows IR-1: protocol and transport failures belong in the infrastructure channel. Hosts that want another policy wrap `callTool` in their own `McpInvoke` closure.
+
+Decision (2026-11-30): the planned `mcpToolsFrom`/`mcpTools`, `newMcpRegistry`, `mcpRegistryTools`, `registerMcpTools` and `refreshMcpTools` signatures are kept. Pure `registerMcpToolsFrom`/`refreshMcpToolsFrom` take an `McpDiscovery` so tests and hosts can register a listing they made themselves. `mcpToolNamed` gives the Shikigami consumer its own public names. `registerMcpTools` fails on an already-registered server, and `refreshMcpTools` fails on an unknown one. Server names whose sanitized segments match are rejected even when their tool names differ. `unregisterMcpTools` and `mcpRegistryOwner` were added for connection teardown and ownership queries.
+
 ## Outcomes & Retrospective
 
 
-Implementation has not started. This revision makes the pending dependencies and acceptance contract explicit; no MCP capability is claimed complete.
+2026-11-30: the adapter is implemented against the released `baikai-mcp` 0.1.0.0 as `shikumi-tools` 0.5.0.0, awaiting publication. `Shikumi.Tool.Mcp` adapts descriptors as dynamic tools and keeps native names, argument objects, text, images, structured content (a present `null` included) and other blocks. Tool-reported errors stay model-visible; every other failure ends the loop once, without a retry. `McpRegistry` tracks which server owns each name, rejects collisions before any change, and refreshes one server at a time.
+
+`shikumi-tools/test/McpAdapterSpec.hs` adds 21 tests, and all 180 tests in the package pass. Three of them run over a real `baikai-mcp` connection to an in-memory 2026-07-28 stdio server:
+
+- A scripted ReAct run discovers `echo`, `add` and `flaky`, calls `mcp__fixture__echo` and submits a typed answer. The server receives the native name and the argument object unchanged. The next model request offers the original schemas and carries the text and structured result under the matching call ID.
+- `add` returns structured-only output that is checked against its declared output schema.
+- `flaky` drops the connection mid-call. That ends the run with a non-transient error after exactly one call and one model request.
+
+`cabal build all` succeeds, and the existing typed-tool and dynamic-tool tests pass unchanged. ADR-18 records the naming, ownership and failure boundaries. The user guide's "Dynamic and remote tools" section documents the connection-owned usage and refresh flow.
+
+Remaining: tag and publish `shikumi-tools` 0.5.0.0. Then the Shikigami consumer can bind approved descriptors through `mcpToolNamed`. Its own invocation closure decides the outcome policy.
 
 ## Context and Orientation
 

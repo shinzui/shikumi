@@ -34,6 +34,8 @@ module Shikumi.Tool
     lowerSomeTool,
     runErased,
     mkDynTool,
+    DynErrorPolicy (..),
+    mkDynToolWith,
     runErasedOutput,
     runToolCallOutput,
     ToolRegistry,
@@ -125,37 +127,62 @@ data SomeTool where
     Text ->
     Text ->
     Value ->
+    DynErrorPolicy ->
     (forall es. (LLM :> es, Error ShikumiError :> es) => Value -> Eff es (Either ToolError ToolOutput)) ->
     SomeTool
 
+-- | What dispatch does with a t'ShikumiError' a dynamic tool's body throws.
+data DynErrorPolicy
+  = -- | The typed-tool policy: infrastructure errors ('isInfraToolError')
+    -- abort the loop and every other error becomes a 'ToolRunFailed'
+    -- observation.
+    ObserveRecoverableErrors
+  | -- | Every thrown error aborts the loop. For a body that already returns
+    -- each failure the model may see as a value, so anything it throws is an
+    -- infrastructure fault: for example a remote call whose outcome is
+    -- uncertain and must not be offered back to the model for a retry.
+    PropagateErrors
+  deriving stock (Eq, Show)
+
 -- | Register a runtime schema and rich-result body without an input Haskell type.
+-- Thrown errors follow 'ObserveRecoverableErrors'.
 mkDynTool ::
   Text ->
   Text ->
   Value ->
   (forall es. (LLM :> es, Error ShikumiError :> es) => Value -> Eff es (Either ToolError ToolOutput)) ->
   SomeTool
-mkDynTool = DynTool
+mkDynTool n d s = DynTool n d s ObserveRecoverableErrors
+
+-- | 'mkDynTool' with an explicit policy for thrown errors.
+mkDynToolWith ::
+  DynErrorPolicy ->
+  Text ->
+  Text ->
+  Value ->
+  (forall es. (LLM :> es, Error ShikumiError :> es) => Value -> Eff es (Either ToolError ToolOutput)) ->
+  SomeTool
+mkDynToolWith policy n d s = DynTool n d s policy
 
 -- | The name of an erased tool.
 someToolName :: SomeTool -> Text
 someToolName (SomeTool t) = name t
-someToolName (DynTool n _ _ _) = n
+someToolName (DynTool n _ _ _ _) = n
 
 -- | The description of an erased tool.
 someToolDescription :: SomeTool -> Text
 someToolDescription (SomeTool t) = description t
-someToolDescription (DynTool _ d _ _) = d
+someToolDescription (DynTool _ d _ _ _) = d
 
 -- | The derived input JSON Schema of an erased tool.
 someToolSchema :: SomeTool -> Value
 someToolSchema (SomeTool t) = toolSchemaOf t
-someToolSchema (DynTool _ _ s _) = s
+someToolSchema (DynTool _ _ s _ _) = s
 
 -- | Lower an erased tool to baikai's wire tool.
 lowerSomeTool :: SomeTool -> B.Tool
 lowerSomeTool (SomeTool t) = lowerTool t
-lowerSomeTool (DynTool n d s _) = emptyTool & #name .~ n & #description .~ d & #parameters .~ s
+lowerSomeTool (DynTool n d s _ _) = emptyTool & #name .~ n & #description .~ d & #parameters .~ s
 
 -- | Run an erased tool against a raw JSON arguments object: decode to the hidden
 -- @i@, run the body, encode the @o@ to text. A decode failure becomes
@@ -169,9 +196,12 @@ runErased ::
   Eff es (Either ToolError Text)
 runErased st args = fmap (fmap renderToolOutput) (runErasedOutput st args)
 
--- | Rich dispatch; dynamic bodies share typed tools' infrastructure error policy.
+-- | Rich dispatch. Typed tools and 'ObserveRecoverableErrors' dynamic tools
+-- share the infrastructure error policy; a 'PropagateErrors' tool's thrown
+-- errors always escape.
 runErasedOutput :: (LLM :> es, Error ShikumiError :> es) => SomeTool -> Value -> Eff es (Either ToolError ToolOutput)
-runErasedOutput (DynTool n _ _ body) args =
+runErasedOutput (DynTool _ _ _ PropagateErrors body) args = body args
+runErasedOutput (DynTool n _ _ ObserveRecoverableErrors body) args =
   body args `catchError` \_cs e ->
     if isInfraToolError e
       then throwError e

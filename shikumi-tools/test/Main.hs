@@ -9,6 +9,7 @@ import CodeActSpec qualified
 import CompactionSpec qualified
 import EnvSpec qualified
 import FsSpec qualified
+import McpAdapterSpec qualified
 import ProgramOfThoughtSpec qualified
 import ProtocolSpec qualified
 import RLMSpec qualified
@@ -39,6 +40,7 @@ main =
         SchemaSpec.tests,
         ToolSpec.tests,
         ToolOutputSpec.tests,
+        McpAdapterSpec.tests,
         EnvSpec.tests,
         WebSpec.tests,
         FsSpec.tests,

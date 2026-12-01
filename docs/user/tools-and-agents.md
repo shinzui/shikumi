@@ -78,6 +78,68 @@ model as an observation, so the model can recover. Infrastructure errors escape 
 `isInfraToolError` currently treats `BudgetExceeded` and `ContextWindowExceeded` as fatal to
 the loop, because another model turn cannot recover from overspend or an oversized prompt.
 
+### Dynamic and remote tools
+
+A tool whose input schema is only known at run time is a dynamic tool: a name, a
+description, a JSON Schema and a body over the raw argument `Value` that returns a rich
+`ToolOutput`.
+
+```haskell
+mkDynTool     :: Text -> Text -> Value -> (Value -> Eff es (Either ToolError ToolOutput)) -> SomeTool
+mkDynToolWith :: DynErrorPolicy -> Text -> Text -> Value -> (Value -> Eff es (Either ToolError ToolOutput)) -> SomeTool
+data DynErrorPolicy = ObserveRecoverableErrors | PropagateErrors
+```
+
+`mkDynTool` treats thrown errors like a typed tool does. With `PropagateErrors`, every error
+the body throws ends the loop. Use it when the body already returns each failure the model
+may see as a value.
+
+`Shikumi.Tool.Mcp` uses that seam for Model Context Protocol servers reached through
+`baikai-mcp`. You open and close the connection; the adapter only lists and calls:
+
+```haskell
+import Baikai.Mcp.Client (mcpServerConfig, withMcpConnection)
+import Shikumi.Tool.Mcp
+
+r <- withMcpConnection (mcpServerConfig "git" "https://mcp.example.com/mcp") $ \conn -> do
+  added <- registerMcpTools conn (newMcpRegistry myLocalTools)
+  case added of
+    Left err -> fail (T.unpack (renderMcpAdapterError err))
+    Right reg -> runMyAgent (mcpRegistryTools reg)   -- tools named mcp__git__<tool>
+```
+
+What the model and the server see:
+
+- The model sees `mcp__<server>__<tool>`, sanitized to ASCII letters, digits, `_` and `-` and
+  cut to 64 characters, with the tool's description and its input schema exactly as sent.
+  The server receives its own tool name and the model's argument object unchanged.
+- A completed result keeps text and images as native blocks, structured content (a
+  present `null` included) as `structuredContent`, and every other block as JSON in
+  `extensionBlocks`. A result the tool marked `isError` is an error the model reads.
+- Arguments that are not an object, or that cannot be mirrored into the headers the tool
+  requires, are a `ToolArgsInvalid` observation. Nothing was sent.
+- Anything else ends the run with a non-retryable `ProviderError`. That covers a failed,
+  refused or interrupted request, a tool the server no longer accepts in its approved
+  form, output that breaks its schema, a malformed result and a call the server could not
+  finish. A call is never retried, so a call whose outcome is uncertain ran at most once.
+  You decide what to do next.
+
+An `McpRegistry` records which server owns each name. Registering or refreshing a server
+validates the whole tool list first and returns a new handle. It rejects a name that
+another server or a local tool already holds, tool names that sanitize or truncate to the
+same name, and two server names with the same sanitized segment. It never renames or
+overwrites. On an error your previous handle is unchanged. `refreshMcpTools` replaces one
+server's tools, `unregisterMcpTools` removes them, and `mcpRegistryOwner` reports who holds
+a name. Replace an agent's registry between sessions: a saved ReAct session refuses a
+changed tool set. To refresh on `notifications/tools/list_changed`, listen with
+`Baikai.Mcp.Tool.withToolListChanges` and call `refreshMcpTools` when the next session
+starts.
+
+For a different naming rule or outcome policy, adapt single descriptors. Call
+`mcpToolNamed` with your own public name, or wrap `callTool` in your own `McpInvoke`
+closure before calling `mcpToolFor`. See
+[ADR-18](../adr/0018-adapt-remote-mcp-tools-through-an-owned-registry.md).
+
 ---
 
 ## Built-in work tools

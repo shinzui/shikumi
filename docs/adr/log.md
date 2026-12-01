@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-11-30
+* **Added**: ADR-18: adapt remote MCP tools as dynamic tools with adapter-owned names, model-visible tool errors, non-retryable infrastructure failures and per-server name ownership.
+
 ## 2026-11-19
 * **Decision**: Record ADR-17: digested evidence envelopes, holdout isolation, ordered-outcome record/replay, and the fixed conclusion order for promotion reports. ADR-5 now points to ADR-17 for sealed datasets, the protected holdout and promotion reports.
 
