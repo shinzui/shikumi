@@ -39,7 +39,7 @@ This remains child C5 of `mori://shinzui/baikai/masterplans/6-mcp-support-across
 - [x] (2026-11-30) Implement faithful single-tool adaptation and collision validation.
 - [x] (2026-11-30) Implement owned registry discovery, registration and refresh.
 - [x] (2026-11-30) Verify complete ReAct invocation and structured/error results, wire package/docs, and distill ADR decisions. All 180 `shikumi-tools` tests pass, `cabal build all` succeeds, and ADR-18 is recorded.
-- [ ] Tag and publish `shikumi-tools` 0.5.0.0 (needs the owner's confirmation), then hand off to the Shikigami consumer.
+- [x] (2026-11-30) Tag and publish `shikumi-tools` 0.5.0.0 (tag `shikumi-tools-0.5.0.0`, https://hackage.haskell.org/package/shikumi-tools-0.5.0.0), recorded as CAP-47, and hand off to the Shikigami consumer.
 
 ## Surprises & Discoveries
 
@@ -86,7 +86,7 @@ Decision (2026-11-30): the planned `mcpToolsFrom`/`mcpTools`, `newMcpRegistry`, 
 
 `cabal build all` succeeds, and the existing typed-tool and dynamic-tool tests pass unchanged. ADR-18 records the naming, ownership and failure boundaries. The user guide's "Dynamic and remote tools" section documents the connection-owned usage and refresh flow.
 
-Remaining: tag and publish `shikumi-tools` 0.5.0.0. Then the Shikigami consumer can bind approved descriptors through `mcpToolNamed`. Its own invocation closure decides the outcome policy.
+Released as `shikumi-tools` 0.5.0.0 on 2026-11-30 and recorded as [CAP-47](../capabilities/remote-mcp-tools.md). The Shikigami consumer binds approved descriptors through `mcpToolNamed`, and its own invocation closure decides the outcome policy.
 
 ## Context and Orientation
 
