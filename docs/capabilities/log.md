@@ -1,5 +1,9 @@
 # Bundle Update Log
 
+## 2026-11-30
+* **Added**: CAP-47 for remote MCP tools in `shikumi-tools` 0.5.0.0, built on
+CAP-28's runtime tool registration and `mori://shinzui/baikai/packages/baikai-mcp`.
+
 ## 2026-11-23
 * **Update**: Record CAP-45's first release in `shikumi-evidence` 0.1.0.0 and
 add CAP-46 for stored critiques in `shikumi-optimize` 0.4.0.0. A GEPA caller can

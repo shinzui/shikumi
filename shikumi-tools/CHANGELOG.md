@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.0.0 — 2026-11-30
+
 ### Added
 
 - `Shikumi.Tool.Mcp` adapts Model Context Protocol tools from
