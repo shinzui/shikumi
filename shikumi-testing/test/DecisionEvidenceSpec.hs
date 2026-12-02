@@ -106,7 +106,7 @@ tests =
               Just (JsonSchema fmt) -> fmt ^. #schema @?= stripDecisionMarkers (evidenceSchema (deriveSchema @Assessment) (judgmentsOf @Assessment))
               _ -> assertFailure "missing schema"
           _ -> assertFailure "expected one call"
-        let (markerCtx, _) = renderEvidenceRequest Map.empty signature (Ticket (field "x"))
+        let (markerCtx, _) = renderEvidenceRequest Map.empty [] signature (Ticket (field "x"))
         assertBool "criteria in marker guide" (maybe False (T.isInfixOf "Service unavailable") (markerCtx ^. #systemPrompt)),
       testCase "strict evidence rejects bad range, keys, shape and zero weighted mass" $ do
         let replace name value = map (\(key, old) -> (key, if key == name then value else old)) payloads

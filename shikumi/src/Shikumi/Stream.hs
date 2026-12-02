@@ -78,7 +78,7 @@ import Shikumi.Program
   ( Params (..),
     Program (Compose, Embed, FMap, MajorityVote, Map, Parallel, Predict, PredictCaptured, Retry, RetryWhen, Validate),
     acceptOrReject,
-    parseResponseWithSettings,
+    parseResponseWithParams,
     preparePredict,
     retryWith,
     runProgram,
@@ -266,7 +266,7 @@ streamPredict sig ps i cb = do
         (x : _) -> x
         [] -> ""
       checked = not (null (evidenceFields @o (decisionSettings ps)))
-      decode = either throwError pure . parseResponseWithSettings (decisionSettings ps) sig'
+      decode = either throwError pure . parseResponseWithParams ps sig'
   cb (StreamStatus (Status LmStart "LM call started"))
   if checked
     then do

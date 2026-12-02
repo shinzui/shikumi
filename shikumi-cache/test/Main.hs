@@ -40,6 +40,7 @@ import Data.Aeson (Result (..), Value (..), eitherDecode, encode, fromJSON, obje
 import Data.Aeson.KeyMap qualified as KM
 import Data.Generics.Labels ()
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import Data.List (nub)
 import Data.Map.Strict qualified as Map
 import Data.Set qualified as Set
 import Data.Text qualified as T
@@ -69,6 +70,7 @@ import Shikumi.Cache.Key (canonicalJSON, requestToCanonicalValueVersioned, strip
 import Shikumi.Cache.ResponseJSON ()
 import Shikumi.Decision
 import Shikumi.Decision.Setting
+import Shikumi.Decision.Side (Combiner (..), SideQuestion (..))
 import Shikumi.Effect.Time (runTime)
 import Shikumi.Error (ShikumiError (..))
 import Shikumi.LLM (LLM (..), complete)
@@ -209,6 +211,38 @@ main = do
                     case [cacheKey m c o | (m, c, o) <- requests] of
                       [a, b] -> a @?= b
                       _ -> assertFailure "expected two logical requests"
+                )
+                [(systemOneModel "jev-latest", systemOneResponse fields), (openai_gpt_4o_mini, evidenceJSONResponse values), (emptyModel, evidenceMarkerResponse values)],
+            testCase "Side questions enter cache identity while combiner weights do not" $ do
+              let fields = [("urgent", FieldNoul (NoulEvidence 0.4)), ("severity", FieldScore (ScoreEvidence (V.fromList [0.1, 0.3, 0.6]) (Just 0.8))), ("category", FieldChoice (ChoiceEvidence (Map.fromList [("billing", 0.2), ("technical", 0.8)]) (Just 0.8))), ("cannot_log_in", FieldNoul (NoulEvidence 0.95)), ("outage", FieldNoul (NoulEvidence 0.1))]
+                  payload = \case FieldNoul e -> toJSON e; FieldChoice e -> toJSON e; FieldScore e -> toJSON e
+                  values = [(k, payload e) | (k, e) <- fields]
+                  login = SideQuestion "cannot_log_in" "Does the ticket say that customers cannot log in?" Nothing Nothing
+                  outage = SideQuestion "outage" "Does the ticket report an outage?" Nothing Nothing
+                  node qs ws = P.Predict assessmentSig (P.setCombiner "urgent" (NoulCombiner 1 ws 0) (P.setSideQuestions qs P.emptyParams))
+                  plain = P.Predict assessmentSig P.emptyParams
+              mapM_
+                ( \(model, response) -> do
+                    cache <- newMemoryCache
+                    calls <- newIORef 0
+                    seen <- newIORef []
+                    result <- runEff . runConcurrent . runTime . runErrorNoCallStack @ShikumiError . runRouting model . runCountingLLM calls response . runCacheMemory cache . cachedLLM . captureLLMRequests seen . routeLLM $ do
+                      a <- P.runProgram (node [login] [4]) (Ticket (field "x"))
+                      b <- P.runProgram (node [login] [-4]) (Ticket (field "x"))
+                      _ <- P.runProgram (node [login, outage] [4, 0]) (Ticket (field "x"))
+                      _ <- P.runProgram (node [login {instructions = "Can customers not sign in?"}] [4]) (Ticket (field "x"))
+                      _ <- P.runProgram plain (Ticket (field "x"))
+                      pure (a, b)
+                    case result of
+                      Right (a, b) -> assertBool "weights change the answer" (a /= b)
+                      Left err -> assertFailure (show err)
+                    readIORef calls >>= (@?= 4)
+                    requests <- readIORef seen
+                    case [cacheKey m c o | (m, c, o) <- requests] of
+                      [k1, k2, k3, k4, k5] -> do
+                        k1 @?= k2
+                        assertBool "adding, rewording and removing a question change the key" (length (nub [k1, k3, k4, k5]) == 4)
+                      _ -> assertFailure "expected five logical requests"
                 )
                 [(systemOneModel "jev-latest", systemOneResponse fields), (openai_gpt_4o_mini, evidenceJSONResponse values), (emptyModel, evidenceMarkerResponse values)],
             testCase "Decision AssistantData cache codec round-trip" $ do

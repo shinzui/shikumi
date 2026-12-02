@@ -19,6 +19,7 @@ import Effectful.Error.Static (Error, runErrorNoCallStack, throwError)
 import Shikumi.Adapter (stampTemperature)
 import Shikumi.Decision
 import Shikumi.Decision.Setting
+import Shikumi.Decision.Side
 import Shikumi.Error
 import Shikumi.LLM qualified as L
 import Shikumi.LLM.Defaults
@@ -142,6 +143,33 @@ tests =
             Left err -> assertFailure (show err)
           bodies <- requests
           bodies @?= [object ["model" .= String "jev-latest", "state" .= renderDecisionState assessmentSig (Ticket (field "Checkout is unavailable.")), "questions" .= Map.fromList [(judgmentField j, questionJSON j) | j <- judgmentsOf @Assessment]]],
+      testCase "side questions reach the released provider and correct the typed result" $ do
+        let login = SideQuestion "cannot_log_in" "Does the ticket say that customers cannot log in?" (Just "Customers cannot log in") (Just "Login works")
+            outage = SideQuestion "outage" "Does the ticket report an outage?" Nothing Nothing
+            sideReply = modifyObject "answers" (KM.insert "cannot_log_in" (object ["type" .= String "noul", "noul" .= (0.9 :: Double)]) . KM.insert "outage" (object ["type" .= String "noul", "noul" .= (0.2 :: Double)])) reply
+            params = setCombiner "urgent" (NoulCombiner 1 [-6, 0] 0) (setSideQuestions [login, outage] emptyParams)
+            input = Ticket (field "Checkout is unavailable.")
+        withSystemOneFixture sideReply $ \model registry requests -> do
+          result <-
+            runEff . runErrorNoCallStack @ShikumiError . runRouting model . L.runLLMWith registry . withTransportOptions fixtureOptions . routeLLM $
+              runProgram (Predict assessmentSig params) input
+          let expected = 1 / (1 + exp (negate (log (0.83 / 0.17) - 5.4)))
+          case result of
+            Right (Assessment u _ c) -> do
+              case unField u of
+                Noul value p _ -> do
+                  value @?= False
+                  assertBool (show p) (abs (p - expected) < 1e-9)
+              case unField c of Choice value _ _ -> value @?= Technical
+            Left err -> assertFailure (show err)
+          bodies <- requests
+          let questions = Map.fromList [(judgmentField j, questionJSON j) | j <- judgmentsOf @Assessment ++ map sideJudgment [login, outage]]
+          bodies @?= [object ["model" .= String "jev-latest", "state" .= renderDecisionState assessmentSig input, "questions" .= questions]]
+          case bodies of
+            [Object body] | Just (Object qs) <- KM.lookup "questions" body -> do
+              KM.lookup "cannot_log_in" qs @?= Just (object ["type" .= String "noul", "instructions" .= String "Does the ticket say that customers cannot log in?", "criteria" .= object ["true" .= String "Customers cannot log in", "false" .= String "Login works"]])
+              KM.lookup "outage" qs @?= Just (object ["type" .= String "noul", "instructions" .= String "Does the ticket report an outage?"])
+            _ -> assertFailure "expected one request body with questions",
       testCase "explicit temperature is terminal with zero HTTP requests" $
         withSystemOneFixture reply $ \model registry requests -> do
           result <-

@@ -50,7 +50,12 @@ module Shikumi.Program
     decisionSettingFor,
     setDecisionSetting,
     clearDecisionSetting,
+    setSideQuestions,
+    setCombiner,
+    clearCombiner,
     parseResponseWithSettings,
+    parseResponseWithParams,
+    responseEvidence,
     TempSchedule (..),
 
     -- * Construction & execution
@@ -125,10 +130,12 @@ import Shikumi.Adapter
     renderEvidenceRequest,
     responseValue,
     stampTemperature,
+    withSideQuestions,
   )
-import Shikumi.Decision (Judgment (..), judgmentsInSchema, renderDecisionState)
-import Shikumi.Decision.Runtime (decodeDecisionEvidence, evidenceObject, evidenceOf)
-import Shikumi.Decision.Setting (DecisionSetting, validateSetting)
+import Shikumi.Decision (FieldEvidence (..), Judgment (..), NoulEvidence (..), judgmentsInSchema, renderDecisionState)
+import Shikumi.Decision.Runtime (decodeDecisionEvidence, evidenceObjectWith, evidenceOf)
+import Shikumi.Decision.Setting (DecisionSetting, deriveField, deriveFieldCorrected, validateSetting)
+import Shikumi.Decision.Side (Combiner, SideQuestion, applyCombiner, sideJudgment, validateCombiner, validateSideQuestions)
 import Shikumi.Error (ShikumiError (..))
 import Shikumi.LLM (LLM (..), Response, complete)
 import Shikumi.Schema (FromModel, ToSchema, Validatable, deriveSchema, fromModel, fromModelChecked)
@@ -149,7 +156,14 @@ import Shikumi.Signature qualified as Sig
 data Params = Params
   { instructionOverride :: !(Maybe Text),
     demos :: ![Demo],
-    decisionSettings :: !(Settings.Map Text DecisionSetting)
+    decisionSettings :: !(Settings.Map Text DecisionSetting),
+    -- | Extra yes/no questions asked in the node's one request (see
+    -- "Shikumi.Decision.Side"). They change the request and its identity.
+    sideQuestions :: ![SideQuestion],
+    -- | Per output field, the combiner that blends the side answers into that
+    -- field's answer. Applied after the response is retrieved; never part of the
+    -- request or its identity.
+    combiners :: !(Settings.Map Text Combiner)
   }
   deriving stock (Eq, Show, Generic)
 
@@ -158,9 +172,17 @@ instance ToJSON Params where
     object $
       ["instructionOverride" .= instructionOverride ps, "demos" .= demos ps]
         ++ ["decisionSettings" .= decisionSettings ps | not (Settings.null (decisionSettings ps))]
+        ++ ["sideQuestions" .= sideQuestions ps | not (null (sideQuestions ps))]
+        ++ ["combiners" .= combiners ps | not (Settings.null (combiners ps))]
 
 instance FromJSON Params where
-  parseJSON = withObject "Params" $ \o -> Params <$> o .: "instructionOverride" <*> o .: "demos" <*> o .:? "decisionSettings" .!= Settings.empty
+  parseJSON = withObject "Params" $ \o ->
+    Params
+      <$> o .: "instructionOverride"
+      <*> o .: "demos"
+      <*> o .:? "decisionSettings" .!= Settings.empty
+      <*> o .:? "sideQuestions" .!= []
+      <*> o .:? "combiners" .!= Settings.empty
 
 decisionSettingFor :: Text -> Params -> Maybe DecisionSetting
 decisionSettingFor name = Settings.lookup name . decisionSettings
@@ -170,6 +192,19 @@ setDecisionSetting name setting ps = ps {decisionSettings = Settings.insert name
 
 clearDecisionSetting :: Text -> Params -> Params
 clearDecisionSetting name ps = ps {decisionSettings = Settings.delete name (decisionSettings ps)}
+
+-- | Replace the node's side questions. Existing combiners are kept; a combiner
+-- whose side-weight count no longer matches is refused before the next request.
+setSideQuestions :: [SideQuestion] -> Params -> Params
+setSideQuestions qs ps = ps {sideQuestions = qs}
+
+-- | Set the combiner for one output field.
+setCombiner :: Text -> Combiner -> Params -> Params
+setCombiner name c ps = ps {combiners = Settings.insert name c (combiners ps)}
+
+-- | Remove the combiner for one output field; its side questions are still asked.
+clearCombiner :: Text -> Params -> Params
+clearCombiner name ps = ps {combiners = Settings.delete name (combiners ps)}
 
 -- | A worked input/output example, stored as JSON so it is uniform across nodes
 -- of differing types. At run time each demo is decoded back into the node's typed
@@ -187,7 +222,7 @@ instance FromJSON Demo
 
 -- | The default empty overlay: no instruction override, no demos.
 emptyParams :: Params
-emptyParams = Params Nothing [] Settings.empty
+emptyParams = Params Nothing [] Settings.empty [] Settings.empty
 
 -- | How 'MajorityVote' varies sampling temperature across its @K@ samples.
 -- 'TempFixed' lists an explicit temperature per sample (cycled if shorter than
@@ -373,7 +408,7 @@ runPredict ::
 runPredict sig ps i = do
   (sig', ctx, opts) <- preparePredict sig ps i
   resp <- complete placeholderModel ctx opts
-  either throwError pure (parseResponseWithSettings (decisionSettings ps) sig' resp)
+  either throwError pure (parseResponseWithParams ps sig' resp)
 
 -- | Validate local settings and prepare the same request for both execution modes.
 -- Calibration values stay local; the returned options carry only rendering metadata.
@@ -391,6 +426,7 @@ preparePredict sig ps i = do
             _ -> Left (ValidationFailure (name <> ": unknown decision field"))
       )
       (Settings.toList (decisionSettings ps))
+  either throwError pure (validateSideParams (map fieldName (outputFields sig)) (evidenceFields @o (decisionSettings ps)) ps)
   sig' <- effectiveSignature sig ps
   let adapter = adapterFor placeholderModel
       (ctx0, opts0) = render adapter sig' i
@@ -406,7 +442,7 @@ preparePredict sig ps i = do
       schema = deriveSchema @o
       (ctx, renderedOpts)
         | null (evidenceFields @o (decisionSettings ps)) = (ctx0, attachNativeRender nativeSys nativeDemos (attachSchema schema opts0))
-        | otherwise = renderEvidenceRequest (decisionSettings ps) sig' i
+        | otherwise = renderEvidenceRequest (decisionSettings ps) (sideQuestions ps) sig' i
       opts
         | null (fst (judgmentsInSchema schema)) = renderedOpts
         | otherwise = attachDecisionState (renderDecisionState sig' i) renderedOpts
@@ -436,26 +472,26 @@ parseResponse ::
 parseResponse = parseResponseWithSettings Settings.empty
 
 parseResponseWithSettings :: forall i o. (FromModel o, ToSchema o, Validatable o, ToPrompt i, ToPrompt o) => Settings.Map Text DecisionSetting -> Signature i o -> Response -> Either ShikumiError o
-parseResponseWithSettings settings sig' resp
-  | Just ev <- evidenceOf (fst (judgmentsInSchema (deriveSchema @o))) resp =
-      ev >>= evidenceObject (deriveSchema @o) (fst (judgmentsInSchema (deriveSchema @o))) settings >>= fromModelChecked
+parseResponseWithSettings settings = parseResponseWithParams (emptyParams {decisionSettings = settings})
+
+-- | Decode a response with a node's full t'Params': decision settings, side
+-- questions and combiners. Side answers are read with the node's own evidence,
+-- blended into the fields that have a combiner, and then dropped: the typed
+-- output never carries them.
+parseResponseWithParams :: forall i o. (FromModel o, ToSchema o, Validatable o, ToPrompt i, ToPrompt o) => Params -> Signature i o -> Response -> Either ShikumiError o
+parseResponseWithParams ps sig' resp
+  | Just ev <- evidenceOf (allFields ++ sideJs) resp = do
+      checkCombiners
+      evidence <- ev
+      sides <- sideProbabilities evidence
+      evidenceObjectWith (deriveWith sides) schema allFields evidence >>= fromModelChecked
   | not (null selected) = do
-      raw <- responseValue (evidenceSchema (deriveSchema @o) selected) resp
-      evidence <- case raw of
-        Object fields ->
-          Settings.fromList
-            <$> traverse
-              ( \j -> do
-                  let name = judgmentField j
-                  value <- maybe (Left (MissingField name)) Right (KM.lookup (Key.fromText name) fields)
-                  ev <- decodeDecisionEvidence j value
-                  pure (name, ev)
-              )
-              selected
-        _ -> Left (SchemaMismatch "decision response: expected object")
-      normalized <- evidenceObject (deriveSchema @o) selected settings evidence
-      case (normalized, raw) of
-        (Object derived, Object fields) -> fromModelChecked (Object (KM.union derived fields))
+      checkCombiners
+      (fields, evidence) <- generativeEvidence (withSideQuestions (sideQuestions ps) schema) (selected ++ sideJs) resp
+      sides <- sideProbabilities evidence
+      normalized <- evidenceObjectWith (deriveWith sides) schema selected evidence
+      case normalized of
+        Object derived -> fromModelChecked (Object (KM.union derived (foldr (KM.delete . Key.fromText . judgmentField) fields sideJs)))
         _ -> Left (SchemaMismatch "decision response: expected object")
   | otherwise = case assistantJSON resp of
       -- The body is JSON: the native wire shape. Keep the native parser's error.
@@ -463,7 +499,70 @@ parseResponseWithSettings settings sig' resp
       -- Not JSON: the fallback / marker wire shape. Exact prior behaviour.
       Left _ -> parse (fallbackAdapter @i @o) sig' resp
   where
+    schema = deriveSchema @o
+    allFields = fst (judgmentsInSchema schema)
+    settings = decisionSettings ps
     selected = evidenceFields @o settings
+    sideJs = map sideJudgment (sideQuestions ps)
+    checkCombiners = validateSideParams (map fieldName (outputFields sig')) selected ps
+    sideProbabilities evidence =
+      traverse
+        ( \j -> case Settings.lookup (judgmentField j) evidence of
+            Just (FieldNoul (NoulEvidence p)) -> Right p
+            Just _ -> Left (SchemaMismatch (judgmentField j <> ": side question evidence must be yes/no"))
+            Nothing -> Left (MissingField (judgmentField j))
+        )
+        sideJs
+    deriveWith sides j ev = case Settings.lookup (judgmentField j) (combiners ps) of
+      Nothing -> deriveField j (Settings.lookup (judgmentField j) settings) ev
+      Just c -> do
+        corrected <- first (SchemaMismatch . ("combiner " <>)) (applyCombiner j c ev sides)
+        deriveFieldCorrected j (Settings.lookup (judgmentField j) settings) corrected ev
+
+-- | Check side questions against the node's output field names, and each
+-- combiner against its field's judgment and the number of side questions. A
+-- combiner must name a probability-backed field; side questions need at least
+-- one. Failures are 'ValidationFailure' and are raised before any request.
+validateSideParams :: [Text] -> [Judgment] -> Params -> Either ShikumiError ()
+validateSideParams outputs selected ps = first ValidationFailure $ do
+  validateSideQuestions outputs (sideQuestions ps)
+  if not (null (sideQuestions ps)) && null selected
+    then Left "side questions: the node has no probability-backed decision field"
+    else pure ()
+  mapM_
+    ( \(name, c) -> case filter ((== name) . judgmentField) selected of
+        [j] -> validateCombiner j (length (sideQuestions ps)) c
+        _ -> Left (name <> ": combiner names no probability-backed decision field")
+    )
+    (Settings.toList (combiners ps))
+
+-- | Read the named judgments' probability evidence from a response of either
+-- route: the structured block of a judgment-only model, or the JSON or marker
+-- text of a generative model.
+responseEvidence :: [Judgment] -> Response -> Either ShikumiError (Settings.Map Text FieldEvidence)
+responseEvidence js resp = case evidenceOf js resp of
+  Just result -> result
+  Nothing -> snd <$> generativeEvidence (object ["properties" .= object []]) js resp
+
+-- | Decode generative evidence for the given judgments. The schema guides the
+-- coercion of marker sections; the raw object is returned for merging.
+generativeEvidence :: Value -> [Judgment] -> Response -> Either ShikumiError (KM.KeyMap Value, Settings.Map Text FieldEvidence)
+generativeEvidence schema js resp = do
+  raw <- responseValue (evidenceSchema schema js) resp
+  case raw of
+    Object fields -> do
+      evidence <-
+        Settings.fromList
+          <$> traverse
+            ( \j -> do
+                let name = judgmentField j
+                value <- maybe (Left (MissingField name)) Right (KM.lookup (Key.fromText name) fields)
+                ev <- decodeDecisionEvidence j value
+                pure (name, ev)
+            )
+            js
+      pure (fields, evidence)
+    _ -> Left (SchemaMismatch "decision response: expected object")
 
 -- | The per-sample temperatures for a 'MajorityVote' of @k@ samples (at least
 -- one — @k@ is clamped up to 1 here so the executors need not). 'Nothing' leaves

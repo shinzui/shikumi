@@ -4,6 +4,7 @@
 module Shikumi.Testing.StubLLM
   ( -- * Interpreters
     runStubLLM,
+    runStubRequestLLM,
     captureLLMRequests,
     runScriptLLM,
     runCountingLLM,
@@ -50,6 +51,13 @@ import Shikumi.Testing.Response (mkTextResponse)
 runStubLLM :: (Context -> Response) -> Eff (LLM : es) a -> Eff es a
 runStubLLM responder = interpret $ \_ -> \case
   Complete _ c _ -> pure (responder c)
+  Stream {} -> pure []
+
+-- | Like 'runStubLLM', but the responder also sees the request t'Options'
+-- (its response format and private metadata).
+runStubRequestLLM :: (Context -> Options -> Response) -> Eff (LLM : es) a -> Eff es a
+runStubRequestLLM responder = interpret $ \_ -> \case
+  Complete _ c o -> pure (responder c o)
   Stream {} -> pure []
 
 -- | Run a single t'Program' against the stub LM, returning the typed output or a

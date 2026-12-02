@@ -65,6 +65,7 @@ module Shikumi.Adapter
     evidenceFields,
     evidenceSchema,
     renderEvidenceRequest,
+    withSideQuestions,
     responseValue,
     attachDecisionState,
     stripDecisionMarkers,
@@ -112,6 +113,7 @@ import Shikumi.Adapter.Prompt
 import Shikumi.Adapter.Xml (decodeXmlFields, renderXmlFields, xmlSchemaGuide)
 import Shikumi.Decision (Judgment (..), JudgmentKind (..), judgmentsInSchema, questionJSON)
 import Shikumi.Decision.Setting (DecisionSetting)
+import Shikumi.Decision.Side (SideQuestion (..), sideJudgment)
 import Shikumi.Error (ShikumiError (..))
 import Shikumi.Multimodal (imageToContent)
 import Shikumi.Schema (FromModel, ToSchema, Validatable, deriveSchema, fromModelChecked)
@@ -650,13 +652,40 @@ evidenceSchema v _ = v
 jsonText :: Value -> Text
 jsonText = decodeUtf8 . LBS.toStrict . Aeson.encode
 
+-- | Append side questions to an answer schema: one yes/no property per
+-- question (a plain boolean, or the two @const@ branches with criteria, as a
+-- 'Shikumi.Decision.NoulWith' emits without its private marker), described by
+-- the question's instructions, with the names appended to @required@ in
+-- question order so the declared order is preserved.
+withSideQuestions :: [SideQuestion] -> Value -> Value
+withSideQuestions [] v = v
+withSideQuestions qs (Object root) =
+  let props = case KM.lookup "properties" root of Just (Object p) -> p; _ -> KM.empty
+      required = case KM.lookup "required" root of Just (Array xs) -> V.toList xs; _ -> map (String . Key.toText . fst) (KM.toAscList props)
+      property (SideQuestion _ i t f) =
+        Aeson.object
+          ( ["type" Aeson..= ("boolean" :: Text), "description" Aeson..= i]
+              ++ [ "anyOf" Aeson..= [branch (Bool True) t, branch (Bool False) f]
+                 | t /= Nothing || f /= Nothing
+                 ]
+          )
+      branch c d = Aeson.object ["const" Aeson..= c, "description" Aeson..= d]
+      props' = foldl (\acc q -> KM.insert (Key.fromText (sideName q)) (property q) acc) props qs
+   in Object (KM.insert "required" (Array (V.fromList (required ++ map (String . sideName) qs))) (KM.insert "properties" (Object props') root))
+  where
+    sideName (SideQuestion n _ _ _) = n
+withSideQuestions _ v = v
+
 -- | Render probability requests without demonstration turns. Task examples keep
--- labels or actual evidence and never invent probability distributions.
-renderEvidenceRequest :: forall i o. (ToSchema o, ToPrompt i, ToPrompt o) => Map Text DecisionSetting -> Signature i o -> i -> (Context, Options)
-renderEvidenceRequest settings sig input =
+-- labels or actual evidence and never invent probability distributions. Side
+-- questions are asked after the output fields, in order, and the stamped answer
+-- schema carries them for judgment-only models.
+renderEvidenceRequest :: forall i o. (ToSchema o, ToPrompt i, ToPrompt o) => Map Text DecisionSetting -> [SideQuestion] -> Signature i o -> i -> (Context, Options)
+renderEvidenceRequest settings sides sig input =
   let fields = evidenceFields @o settings
-      original = deriveSchema @o
-      schema = evidenceSchema original fields
+      sideJs = map sideJudgment sides
+      original = withSideQuestions sides (deriveSchema @o)
+      schema = evidenceSchema original (fields ++ sideJs)
       example (Demo i o) = case (toPromptJSON i, toEvidenceJSON o) of
         (Object a, Object b) -> Object (KM.fromList [(k, v) | (k, v) <- KM.toList (KM.union b a), Key.toText k `elem` map fieldName (inputFields sig ++ outputFields sig)])
         _ -> Null
@@ -665,11 +694,12 @@ renderEvidenceRequest settings sig input =
       describe f = case filter ((== fieldName f) . judgmentField) fields of
         j : _ -> jsonText (questionJSON j)
         [] -> fromMaybe "" (fieldDesc f)
-      native = header <> "Reply with a JSON object containing these fields:\n" <> T.unlines [fieldName f <> ": " <> describe f | f <- outputFields sig]
-      markerGuide = header <> "Reply using these sections, each marker on its own line:\n" <> T.unlines [marker (fieldName f) <> "  -- " <> describe f <> maybe "" (\s -> "\nJSON shape: " <> renderShape s) (propertySchema (fieldName f) schema) | f <- outputFields sig] <> marker "completed"
+      entries = [(fieldName f, describe f) | f <- outputFields sig] ++ [(judgmentField j, jsonText (questionJSON j)) | j <- sideJs]
+      native = header <> "Reply with a JSON object containing these fields:\n" <> T.unlines [n <> ": " <> d | (n, d) <- entries]
+      markerGuide = header <> "Reply using these sections, each marker on its own line:\n" <> T.unlines [marker n <> "  -- " <> d <> maybe "" (\s -> "\nJSON shape: " <> renderShape s) (propertySchema n schema) | (n, d) <- entries] <> marker "completed"
       opts =
         attachNativeRender native [] (attachSchema schema emptyOptions)
-          & #metadata . at metaDecisionEvidenceKey ?~ toJSON [Aeson.object ["field" Aeson..= judgmentField j, "kind" Aeson..= (case judgmentKind j of JudgeBoolean {} -> "noul"; JudgeChoice {} -> "choice"; JudgeOrdered {} -> "score" :: Text)] | j <- fields]
+          & #metadata . at metaDecisionEvidenceKey ?~ toJSON [Aeson.object ["field" Aeson..= judgmentField j, "kind" Aeson..= (case judgmentKind j of JudgeBoolean {} -> "noul"; JudgeChoice {} -> "choice"; JudgeOrdered {} -> "score" :: Text)] | j <- fields ++ sideJs]
           & #metadata . at metaDecisionSchemaKey ?~ original
    in (buildContext markerGuide [userTurn input], opts)
 

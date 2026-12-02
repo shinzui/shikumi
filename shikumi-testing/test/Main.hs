@@ -10,6 +10,7 @@ import Shikumi.Combinator (TempSchedule (..))
 import Shikumi.Schema (validate)
 import Shikumi.Signature (getInstruction)
 import Shikumi.Testing
+import SideQuestionSpec qualified
 import Test.Tasty (defaultMain, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 
@@ -21,6 +22,7 @@ main =
       [ DecisionEvidenceSpec.tests,
         DecisionParamsSpec.tests,
         DecisionSpec.tests,
+        SideQuestionSpec.tests,
         testCase "instructedSig has a non-empty instruction" $
           assertBool "instruction" (not (T.null (getInstruction instructedSig))),
         testCase "validate rejects out-of-range confidence" $ do

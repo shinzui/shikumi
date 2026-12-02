@@ -1,9 +1,9 @@
 -- | Extraction of provider-neutral probability evidence. Provider selections are
 -- deliberately ignored; the typed decoder derives every answer locally.
-module Shikumi.Decision.Runtime (evidenceOf, evidenceObject, decodeDecisionEvidence) where
+module Shikumi.Decision.Runtime (evidenceOf, evidenceObject, evidenceObjectWith, evidenceResponse, decodeDecisionEvidence) where
 
-import Baikai (AssistantContent (..), Response)
-import Control.Lens ((^.))
+import Baikai (AssistantContent (..), DataContent (..), Response, emptyResponse)
+import Control.Lens ((&), (.~), (^.))
 import Data.Aeson (Result (..), Value (..), fromJSON)
 import Data.Aeson.Key qualified as K
 import Data.Aeson.KeyMap qualified as KM
@@ -50,7 +50,12 @@ evidenceOf js response = case [d | AssistantData d <- V.toList (response ^. #mes
 
 -- | Rich fields decode evidence; native closed fields decode the derived scalar.
 evidenceObject :: Value -> [Judgment] -> Map Text DecisionSetting -> Map Text FieldEvidence -> Either ShikumiError Value
-evidenceObject schema js settings evidence = Object . KM.fromList <$> traverse field js
+evidenceObject schema js settings = evidenceObjectWith (\j -> deriveField j (Map.lookup (judgmentField j) settings)) schema js
+
+-- | 'evidenceObject' with the per-field deriving function supplied, so a
+-- caller can derive some fields from a corrected answer.
+evidenceObjectWith :: (Judgment -> FieldEvidence -> Either ShikumiError Value) -> Value -> [Judgment] -> Map Text FieldEvidence -> Either ShikumiError Value
+evidenceObjectWith derive schema js evidence = Object . KM.fromList <$> traverse field js
   where
     props = case schema of
       Object o | Just (Object p) <- KM.lookup "properties" o -> p
@@ -59,7 +64,7 @@ evidenceObject schema js settings evidence = Object . KM.fromList <$> traverse f
       let name = judgmentField j
           rich = case KM.lookup (K.fromText name) props of Just (Object p) -> KM.member "x-shikumi-decision" p; _ -> False
       ev <- maybe (Left (MissingField name)) Right (Map.lookup name evidence)
-      derived <- deriveField j (Map.lookup name settings) ev
+      derived <- derive j ev
       let native = case derived of
             Object o | Just result <- KM.lookup "x-shikumi-derived" o -> case judgmentKind j of
               JudgeBoolean {} -> case result of Array a -> maybe Null id (a V.!? 0); _ -> Null
@@ -96,3 +101,16 @@ decodeDecisionEvidence j value = do
       Success p | not (isNaN p || isInfinite p) && p >= 0 && p <= (1 :: Double) -> Right p
       _ -> Left (ValidationFailure (judgmentField j <> ": probability/confidence must be finite and in [0,1]"))
     number _ = shape "expected numeric probability/confidence"
+
+-- | A local response whose structured block carries exactly the given evidence:
+-- the inverse of 'evidenceOf'. It is synthetic and never reaches a provider or a
+-- cache; tests and optimizers use it to fix a node's answer.
+evidenceResponse :: [(Text, FieldEvidence)] -> Response
+evidenceResponse fields = emptyResponse & #message . #content .~ V.singleton (AssistantData payload)
+  where
+    payload = DataContent Null (Just (Map.fromList [(n, probs e) | (n, e) <- fields])) (Just (Map.fromList [(n, c) | (n, e) <- fields, Just c <- [conf e]])) (Just "provider_classification")
+    probs = \case
+      FieldNoul (NoulEvidence p) -> Map.fromList [("true", p), ("false", 1 - p)]
+      FieldChoice (ChoiceEvidence ps _) -> ps
+      FieldScore (ScoreEvidence ps _) -> Map.fromList [(T.pack (show i), p) | (i, p) <- zip [0 :: Int ..] (V.toList ps)]
+    conf = \case FieldNoul _ -> Nothing; FieldChoice (ChoiceEvidence _ c) -> c; FieldScore (ScoreEvidence _ c) -> c

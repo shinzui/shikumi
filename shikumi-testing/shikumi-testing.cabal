@@ -83,6 +83,7 @@ test-suite shikumi-testing-test
     DecisionEvidenceSpec
     DecisionParamsSpec
     DecisionSpec
+    SideQuestionSpec
 
   ghc-options:
     -threaded

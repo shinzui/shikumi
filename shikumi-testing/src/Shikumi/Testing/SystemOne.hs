@@ -1,5 +1,5 @@
 -- | Offline structured decision responses using Baikai's public content carrier.
-module Shikumi.Testing.SystemOne (systemOneModel, systemOneResponse, systemOneResponder, withSystemOneFixture, SystemOneReply (..), withSystemOneScript) where
+module Shikumi.Testing.SystemOne (systemOneModel, systemOneResponse, systemOneResponder, systemOneSideResponder, requestJudgmentNames, withSystemOneFixture, SystemOneReply (..), withSystemOneScript) where
 
 import Baikai
 import Baikai.Models.Generated (typesafe_jev_latest)
@@ -17,21 +17,17 @@ import Data.Vector qualified as V
 import Network.HTTP.Types (mkStatus)
 import Network.Wai (rawPathInfo, requestMethod, responseLBS, strictRequestBody)
 import Network.Wai.Handler.Warp qualified as Warp
+import Shikumi.Adapter (metaDecisionSchemaKey)
 import Shikumi.Decision
+import Shikumi.Decision.Runtime (evidenceResponse)
 import System.Timeout (timeout)
 
 systemOneModel :: Text -> Model
 systemOneModel name = typesafe_jev_latest & #modelId .~ name
 
+-- | A structured decision response carrying exactly the given evidence.
 systemOneResponse :: [(Text, FieldEvidence)] -> Response
-systemOneResponse fields = emptyResponse & #message . #content .~ V.singleton (AssistantData payload)
-  where
-    payload = DataContent Null (Just (Map.fromList [(n, probs e) | (n, e) <- fields])) (Just (Map.fromList [(n, c) | (n, e) <- fields, Just c <- [conf e]])) (Just "provider_classification")
-    probs = \case
-      FieldNoul (NoulEvidence p) -> Map.fromList [("true", p), ("false", 1 - p)]
-      FieldChoice (ChoiceEvidence ps _) -> ps
-      FieldScore (ScoreEvidence ps _) -> Map.fromList [(T.pack (show i), p) | (i, p) <- zip [0 :: Int ..] (V.toList ps)]
-    conf = \case FieldNoul _ -> Nothing; FieldChoice (ChoiceEvidence _ c) -> c; FieldScore (ScoreEvidence _ c) -> c
+systemOneResponse = evidenceResponse
 
 systemOneResponder :: (Value -> [(Text, FieldEvidence)]) -> Context -> Response
 systemOneResponder f ctx = case V.toList (ctx ^. #messages) of
@@ -39,6 +35,24 @@ systemOneResponder f ctx = case V.toList (ctx ^. #messages) of
     [UserData state] -> systemOneResponse (f state)
     _ -> systemOneResponse (f (toJSON ctx))
   _ -> systemOneResponse (f (toJSON ctx))
+
+-- | Like 'systemOneResponder', but the function also receives the names of the
+-- questions the request asks, in order: the node's own judgments followed by
+-- its side questions. Use it with 'Shikumi.Testing.StubLLM.runStubRequestLLM'.
+-- The names are read from the routed response schema of a judgment-only model,
+-- or from the stamped answer schema of an unrouted request.
+systemOneSideResponder :: ([Text] -> Value -> [(Text, FieldEvidence)]) -> Context -> Options -> Response
+systemOneSideResponder f ctx opts = systemOneResponder (f (requestJudgmentNames opts)) ctx
+
+-- | The judgment names a prepared or routed request asks, in order.
+requestJudgmentNames :: Options -> [Text]
+requestJudgmentNames opts = map judgmentField (fst (judgmentsInSchema schema))
+  where
+    schema = case Map.lookup metaDecisionSchemaKey (opts ^. #metadata) of
+      Just s -> s
+      Nothing -> case opts ^. #responseFormat of
+        Just (JsonSchema format) -> format ^. #schema
+        _ -> Null
 
 -- | A bounded JSON loopback with an isolated provider registry and captured POSTs.
 withSystemOneFixture :: Value -> (Model -> ProviderRegistry -> IO [Value] -> IO a) -> IO a

@@ -41,16 +41,25 @@ This plan delivers only the runtime. Fitting combiners and inventing side questi
 ## Progress
 
 - [x] Milestone 1: the pure module `Shikumi.Decision.Side` and `deriveFieldCorrected` exist, and the core test suite proves the feature rules, the three combiner formulas, validation, and JSON round trips. (2026-12-01: `cabal test shikumi` passes 311 tests, 11 of them in the new `DecisionSide` group; the side-question cap is exported as `maxSideQuestions`.)
-- [ ] Milestone 2: a blocking decision node with side questions and combiners in its `Params` asks them in its one request and returns corrected answers on the judgment-only route (through the loopback fixture and Baikai's judgment compiler) and on the generative route; request identity changes with the questions and not with the weights.
+- [x] Milestone 2: a blocking decision node with side questions and combiners in its `Params` asks them in its one request and returns corrected answers on the judgment-only route (through the loopback fixture and Baikai's judgment compiler) and on the generative route; request identity changes with the questions and not with the weights. (2026-12-01: `cabal test shikumi-testing` passes 43 tests including the six `SideQuestion` cases on the judgment-only, JSON and marker routes; `cabal test shikumi-cache` passes 37 including "Side questions enter cache identity while combiner weights do not" on all three routes; the loopback case in `cabal test shikumi-tools -p SystemOne` passes, so Baikai 0.11 accepts the extended schema.)
 - [ ] Milestone 3: streamed predictions, compiled-program save and load, and trace replay behave the same; ReAnchor reads evidence through the shared reader; the user guide and the new ADR are written and `just check-adr` passes.
 
 
 ## Surprises & Discoveries
 
-(None yet.)
+- 2026-12-01: TypeSafe's request body carries `questions` as a JSON object keyed by question name, so the order of questions is not observable on the wire. The loopback case therefore asserts the exact body (every original and side question with its criteria) and the order is asserted where it exists, in the stamped answer schema (`requestJudgmentNames` returns `urgent, severity, category, cannot_log_in`).
+- 2026-12-01: The test stubs in `shikumi-testing` answer from the request `Context` only, which after routing holds just the decision state, not the question names. The side responder needs the names, so `runStubRequestLLM` (a stub that also receives `Options`) and `requestJudgmentNames` (names from the stamped or routed schema) were added beside `systemOneSideResponder`.
 
 
 ## Decision Log
+
+- Decision: Keep `renderEvidenceRequest`'s name and add a side-question argument; keep `evidenceObject` and add `evidenceObjectWith`; keep `parseResponseWithSettings` as a wrapper over `parseResponseWithParams`.
+  Rationale: The existing exported functions stay usable where they are already called; only `renderEvidenceRequest` changes arity, as the plan prescribes, and its one test call site passes `[]`.
+  Date: 2026-12-01
+
+- Decision: A combiner that cannot be applied at decode time (for example evidence of the wrong kind) is a `SchemaMismatch` prefixed with `combiner`; a combiner that does not fit the node (wrong field, wrong side count) is a `ValidationFailure`, checked both before the request and again at decode.
+  Rationale: Decoding can be reached without `preparePredict` (trace replay, a caller using `parseResponseWithParams`), so the parameters are revalidated there with the same error kind the request path raises.
+  Date: 2026-12-01
 
 - Decision: Side questions and combiners are fields of `Params`, applied inside the existing prepare and decode functions, not a wrapper program.
   Rationale: The output record's type is fixed at compile time, so side questions cannot be extra output fields. `Params` is the serialized overlay that already carries decision settings applied at the same point.
