@@ -94,7 +94,7 @@ No ADR covers side questions yet. EP-71 creates one (the next free handle on 202
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 71 | Ask side questions and combine their evidence in decision programs | [71-ask-side-questions-and-combine-their-evidence-in-decision-programs.md](../plans/71-ask-side-questions-and-combine-their-evidence-in-decision-programs.md) | None | None | In Progress |
+| 71 | Ask side questions and combine their evidence in decision programs | [71-ask-side-questions-and-combine-their-evidence-in-decision-programs.md](../plans/71-ask-side-questions-and-combine-their-evidence-in-decision-programs.md) | None | None | Complete |
 | 72 | Fit sparse combiners from metric scores | [72-fit-sparse-combiners-from-metric-scores.md](../plans/72-fit-sparse-combiners-from-metric-scores.md) | EP-71 M1 (the `Shikumi.Decision.Side` types and `applyCombiner`) | None | Not Started |
 | 73 | Fit and select side questions against a metric | [73-fit-and-select-side-questions-against-a-metric.md](../plans/73-fit-and-select-side-questions-against-a-metric.md) | EP-71, EP-72 | None | Not Started |
 | 74 | Propose and search side question lists by reflection | [74-propose-and-search-side-question-lists-by-reflection.md](../plans/74-propose-and-search-side-question-lists-by-reflection.md) | EP-71 M1 (the `SideQuestion` type, for its milestone 1); EP-73 (for milestones 2 and 3) | None | Not Started |
@@ -164,7 +164,7 @@ Decisions that deserve ADR records, and their owners:
 
 ## Progress
 
-Planning is complete as of 2026-12-01. EP-71 is in progress: its milestone 1 (`Shikumi.Decision.Side` and `deriveFieldCorrected`) landed on 2026-12-01, which unblocks EP-72 and EP-74 milestone 1. There is no blocked plan and no external dependency: Baikai and `typesafe-hs` already carry everything the judgment route needs.
+EP-71 is complete (2026-12-01): the runtime, the shared evidence reader and ADR-19 are in place, which unblocks EP-72 and EP-74 milestone 1. EP-73 waits on EP-72. There is no blocked plan and no external dependency: Baikai and `typesafe-hs` already carry everything the judgment route needs.
 
 - [ ] Cross-plan gate: the end-to-end offline acceptance in EP-74 passes with the published dependency cohort and no local override, `just check-adr` passes, and the full repository test suite passes.
 
@@ -175,6 +175,11 @@ Planning is complete as of 2026-12-01. EP-71 is in progress: its milestone 1 (`S
 - 2026-12-01: The reference fits with scikit-learn's `liblinear` solver, which penalizes the intercept along with the weights. Shikumi has no numeric dependency, and EP-72 writes its own solvers with an unpenalized intercept. Fitted weights will differ from the reference's; the behavioural contract (sparsity, held-out improvement, zero weight for noise) is what the acceptance tests check.
 - 2026-12-01: `Shikumi.Eval.Metric o` is `o -> Prediction o -> Score`, with no feedback text, and the optimizer is polymorphic in the input type, so it can neither hash inputs nor show them. Consequences: metric feedback text for the reflection model is excluded from this initiative; examples are identified by their position in a dataset; and the reflection model is shown each item's inputs as read from the decision request's own JSON state.
 - 2026-12-01: Routing has a single ambient model for a whole run. `Shikumi.Routing.routeLLM` overwrites the model of every request with the one `runRouting` supplies, and no existing API sends part of a run elsewhere. The existing reflective optimizer (GEPA) never needed one because its student and its reflection model are the same generative model. Here the student is normally a judgment-only model, which cannot write questions, so EP-74 adds `withModel`.
+
+
+- 2026-12-01 (EP-71): TypeSafe's request body keys `questions` by name, so question order is not observable on that wire; order is carried by the stamped answer schema's `required` array, which is what Shikumi reads back. No consumer relies on wire order.
+- 2026-12-01 (EP-71): `Params` now has a record field named `sideQuestions`, and EP-74 plans a public function `sideQuestions` in `Shikumi.Optimize.SideQuestions`. A module importing both `Shikumi.Program (Params (..))` and the optimizer unqualified would see an ambiguous name. EP-74 should either import qualified in its examples or keep the function and document the clash; it does not affect EP-72 or EP-73.
+- 2026-12-01 (EP-71): FRIC-4: the `shikumi-tools` loopback fixtures use a one-second TypeSafe timeout, and under a heavily loaded machine `cabal test all` fails a few of them transiently; `-j1` passes. The cross-plan gate runs `cabal test all`, so EP-73 and EP-74 will meet it too.
 
 
 ## Decision Log

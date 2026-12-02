@@ -42,7 +42,7 @@ This plan delivers only the runtime. Fitting combiners and inventing side questi
 
 - [x] Milestone 1: the pure module `Shikumi.Decision.Side` and `deriveFieldCorrected` exist, and the core test suite proves the feature rules, the three combiner formulas, validation, and JSON round trips. (2026-12-01: `cabal test shikumi` passes 311 tests, 11 of them in the new `DecisionSide` group; the side-question cap is exported as `maxSideQuestions`.)
 - [x] Milestone 2: a blocking decision node with side questions and combiners in its `Params` asks them in its one request and returns corrected answers on the judgment-only route (through the loopback fixture and Baikai's judgment compiler) and on the generative route; request identity changes with the questions and not with the weights. (2026-12-01: `cabal test shikumi-testing` passes 43 tests including the six `SideQuestion` cases on the judgment-only, JSON and marker routes; `cabal test shikumi-cache` passes 37 including "Side questions enter cache identity while combiner weights do not" on all three routes; the loopback case in `cabal test shikumi-tools -p SystemOne` passes, so Baikai 0.11 accepts the extended schema.)
-- [ ] Milestone 3: streamed predictions, compiled-program save and load, and trace replay behave the same; ReAnchor reads evidence through the shared reader; the user guide and the new ADR are written and `just check-adr` passes.
+- [x] Milestone 3: streamed predictions, compiled-program save and load, and trace replay behave the same; ReAnchor reads evidence through the shared reader; the user guide and the new ADR are written and `just check-adr` passes. (2026-12-01: streamed parity in `SideQuestionSpec`, the compiled round-trip and byte-stability cases in `shikumi-compile`, four replay cases in `DecisionReplaySpec`; ReAnchor reads through `responseEvidence` and `cabal test shikumi-optimize` passes 144 unchanged; ADR-19 written, ADR-15 points to it, `just check-adr` and `just check-haddock shikumi` pass. `cabal test all` passes every suite except transient loopback timeouts in `shikumi-tools` under machine load, FRIC-4; that suite passes all 181 with `-j1`.)
 
 
 ## Surprises & Discoveries
@@ -80,7 +80,13 @@ This plan delivers only the runtime. Fitting combiners and inventing side questi
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Completed 2026-12-01. A decision node now carries `sideQuestions` and `combiners` in its `Params`; it asks the side questions in its one request on both routes, combines their evidence locally for blocking and streamed predictions, and returns the unchanged output type. Every interface listed in Interfaces and Dependencies exists with the stated name, plus `maxSideQuestions`, `evidenceObjectWith`, `withSideQuestions`, and, in `shikumi-testing`, `runStubRequestLLM`, `systemOneSideResponder` and `requestJudgmentNames`.
+
+The representative route check passed on the first attempt: Baikai 0.11's TypeSafe provider accepts the extended answer schema, and the HTTP body carries every side question with its criteria. Request identity behaves as planned (side questions change the cache key, combiner weights do not), and replay with a changed combiner makes no call.
+
+What remains for the initiative: EP-72 can fit `Combiner` values through `originalFeatures`; EP-73 can read side evidence with `responseEvidence` and fix answers with `evidenceResponse`.
+
+Friction: FRIC-4 (loopback tests time out under parallel load) stays `logged`; it is environmental and will be triaged at the initiative's end if it recurs under EP-73 or EP-74, whose acceptance also runs `cabal test all`.
 
 
 ## Context and Orientation

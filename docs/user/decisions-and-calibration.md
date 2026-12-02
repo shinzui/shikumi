@@ -174,6 +174,68 @@ Settings must match the declared domain. Probabilities must be finite and in
 Choice and Score confidence remains backend-reported. Retuning policy does not
 re-estimate the probability evidence itself.
 
+## Ask side questions
+
+A decision node can ask extra yes/no questions, called *side questions*, in the
+same request as its own outputs, and blend their answers into one of its outputs
+through a small local formula called a *combiner*. A judgment-only model reads
+the input once and answers every question against that reading, so a few extra
+questions cost little. Both live in the node's `Params`:
+
+```haskell
+import Shikumi.Decision.Side (Combiner (..), SideQuestion (..))
+import Shikumi.Program (mapParamsAt, setCombiner, setSideQuestions)
+
+loginBlocked :: SideQuestion
+loginBlocked =
+  SideQuestion
+    { name = "cannot_log_in",
+      instructions = "Does the ticket say that customers cannot log in?",
+      whenTrue = Just "Customers cannot log in",
+      whenFalse = Nothing
+    }
+
+corrected =
+  mapParamsAt 0
+    (setCombiner "urgent" (NoulCombiner 1 [4] 0) . setSideQuestions [loginBlocked])
+    assess
+```
+
+If the model reports P(urgent) = 0.4 and P(cannot_log_in) = 0.95, the corrected
+probability is `sigmoid (1 * logit 0.4 + 4 * 0.95 + 0)`, about 0.97, so `urgent`
+becomes true. A combiner multiplies *features* of the field's own evidence and
+the side questions' yes-probabilities (in question order) by its weights:
+
+| Combiner | Formula |
+|---|---|
+| `NoulCombiner originalWeight sideWeights intercept` | P(true) = sigmoid of `originalWeight` × log-odds of P(true) (clipped to [1e-4, 1 − 1e-4]) + the weighted side answers + `intercept`. |
+| `ChoiceCombiner rows` | One `ChoiceRow` per declared label, in declared order. Each row's score is its `originalWeights` times the log of every label's probability (clipped below at 1e-4), plus its weighted side answers and intercept; a softmax over rows gives the corrected distribution. |
+| `ScoreCombiner originalWeight sideWeights intercept knots` | The expected level index times `originalWeight`, plus the weighted side answers and intercept, clipped to the scale. Optional `knots`, `levels − 1` pairs of (fitted cut, target cut), then map it piecewise-linearly so a fitted value lands on the standard cuts. |
+
+Decision settings still apply on top of a corrected answer: the threshold to the
+corrected probability, weights to the corrected label probabilities, cuts to the
+corrected level value. After correction a `Noul` reports the corrected
+probability and its confidence; a `Choice` reports the corrected probabilities
+and a confidence recomputed from them; a `Score` keeps the model's level
+probabilities and confidence and changes only its `value` and `level`.
+
+Side questions change what is asked, so adding, removing or rewording one changes
+the request's cache key and replay identity. Combiner weights are applied after
+the response is retrieved, like settings: a cached or recorded response yields
+the new answer with no new call. A node with side questions and no combiner
+simply asks them and leaves its answers unchanged; `clearCombiner` removes a
+combiner while keeping its questions.
+
+Limits: side questions are always yes/no; a node asks at most 32; a name must
+match `[a-z][a-z0-9_]{0,39}`, be unique and differ from every output field;
+instructions must not be blank; a combiner must name a probability-backed
+decision field and carry one side weight per side question. Violations are a
+`ValidationFailure` before any request. The typed output never carries the side
+answers; they remain visible in the raw response, in traces, and through
+`Shikumi.Program.responseEvidence`. Side questions and combiners are saved with
+the rest of `Params` and omitted from JSON when empty, so older saved programs
+keep their bytes.
+
 ## Evaluate the decision you care about
 
 Rich decision types include evidence in their equality. Using `exactMatch` can

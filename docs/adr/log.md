@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-01
+* **Added**: ADR-19: ask yes/no side questions in the decision request (entering request identity) and apply per-field combiners locally after retrieval; ADR-15 points to it.
+
 ## 2026-11-30
 * **Added**: ADR-18: adapt remote MCP tools as dynamic tools with adapter-owned names, model-visible tool errors, non-retryable infrastructure failures and per-server name ownership.
 

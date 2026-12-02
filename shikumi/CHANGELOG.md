@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Added
+
+- Add `Shikumi.Decision.Side`: yes/no side questions asked in a decision node's
+  one request, and per-field combiners that blend their answers into a node's
+  output locally after retrieval. `Params` gains `sideQuestions` and `combiners`
+  (omitted from JSON when empty), with `setSideQuestions`, `setCombiner` and
+  `clearCombiner`.
+- Add `parseResponseWithParams`, `responseEvidence`, `deriveFieldCorrected`,
+  `evidenceObjectWith`, `evidenceResponse` and `withSideQuestions`.
+
+### Changed
+
+- `renderEvidenceRequest` takes the node's side questions. `Params` has two more
+  fields; construct it from `emptyParams` with record updates.
+
 ## 0.5.1.1 — 2026-11-23
 
 ### Changed

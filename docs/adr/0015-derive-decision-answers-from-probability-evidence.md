@@ -5,7 +5,7 @@ description: Keep closed decision domains, probability evidence, local answer de
 docId: ADR-15
 status: Accepted
 date: 2026-10-24
-timestamp: 2026-11-03T04:40:49Z
+timestamp: 2026-12-01T23:59:00Z
 generated:
   by: agent:openai/gpt-6.1-sol
   at: 2026-10-25T04:43:42Z
@@ -64,6 +64,11 @@ answers. Missing settings preserve old Params JSON bytes. Parameterized decoding
 normalizes evidence with a private derived-answer annotation before rich leaf
 decoding; the annotation is constructed locally, never copied from provider data.
 The three public evidence codecs remain unchanged.
+
+Side questions and combiners extend this boundary: side questions are asked in
+the node's request and so enter request identity, while combiners, like
+settings, are applied locally after retrieval. See
+[ADR-19](0019-ask-side-questions-in-the-decision-request-and-combine-locally.md).
 
 Generative requests replace rich decision fields with closed evidence objects.
 Bare Bool and enum fields opt in only through explicit settings. Probabilities and

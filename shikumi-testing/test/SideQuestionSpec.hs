@@ -8,14 +8,17 @@ import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Vector qualified as V
 import Effectful (runEff)
+import Effectful.Dispatch.Dynamic (interpret)
 import Effectful.Error.Static (runErrorNoCallStack)
 import Shikumi.Decision
 import Shikumi.Decision.Setting
 import Shikumi.Decision.Side
 import Shikumi.Error
+import Shikumi.LLM (LLM (..))
 import Shikumi.Program
 import Shikumi.Routing
 import Shikumi.Schema (field, unField)
+import Shikumi.Stream (atomicEventsFromResponse, streamProgram)
 import Shikumi.Testing.DecisionFixtures
 import Shikumi.Testing.Fixtures (Question (..), instructedSig)
 import Shikumi.Testing.Response (evidenceJSONResponse, evidenceMarkerResponse)
@@ -127,6 +130,21 @@ tests =
         (result, _) <- runSystemOne ps
         expectOk result >>= check
         runGenerative False ps id >>= expectOk >>= check,
+      testCase "a streamed decision with a combiner equals the blocking result" $ do
+        let response = systemOneResponse (modelEvidence ++ [("cannot_log_in", FieldNoul (NoulEvidence 0.95))])
+            ps = setCombiner "urgent" (NoulCombiner 1 [4] 0) withLogin
+            handler = interpret $ \_ -> \case
+              Complete {} -> pure response
+              Stream {} -> maybe (error "fixture") pure (atomicEventsFromResponse response)
+            execute streaming =
+              runEff . runErrorNoCallStack @ShikumiError . runRouting (systemOneModel "jev-latest") . handler . routeLLM $
+                if streaming then streamProgram (Predict assessmentSig ps) (Ticket (field "x")) (const (pure ())) else runProgram (Predict assessmentSig ps) (Ticket (field "x"))
+        blocking <- execute False
+        streamed <- execute True
+        streamed @?= blocking
+        (v, p) <- urgentOf <$> expectOk streamed
+        v @?= True
+        assertBool (show p) (near p expectedUrgent),
       testCase "a threshold still applies on top of a corrected probability" $ do
         (result, _) <- runSystemOne (setDecisionSetting "urgent" (NoulSetting 0.98) (setCombiner "urgent" (NoulCombiner 1 [4] 0) withLogin))
         (v, p) <- urgentOf <$> expectOk result

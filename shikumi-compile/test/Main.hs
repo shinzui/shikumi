@@ -23,7 +23,8 @@ import Shikumi.Compile
   )
 import Shikumi.Compile.Retriever (Passage (..))
 import Shikumi.Decision.Setting (DecisionSetting (..))
-import Shikumi.Program (Params (..), emptyParams, foldParams, mapParams, programParams, setDecisionSetting)
+import Shikumi.Decision.Side (Combiner (..), SideQuestion (..))
+import Shikumi.Program (Params (..), emptyParams, foldParams, mapParams, programParams, setCombiner, setDecisionSetting, setSideQuestions)
 import StructureSpec qualified
 import Test.Capture (runWithCapture)
 import Test.Fixtures
@@ -51,6 +52,21 @@ tests =
         case decodeCompiledOnto qaBase (encodeCompiled (compile identity tuned)) of
           Left err -> error (show err)
           Right compiled -> programParams (compiledProgram compiled) @?= programParams tuned,
+      testCase "Side questions and combiners survive compiled round-trip" $ do
+        let login = SideQuestion "cannot_log_in" "Does the ticket say that customers cannot log in?" (Just "Login is blocked") Nothing
+            tuned = mapParams (setCombiner "flag" (NoulCombiner 1 [4] (-0.5)) . setSideQuestions [login]) qaBase
+        case decodeCompiledOnto qaBase (encodeCompiled (compile identity tuned)) of
+          Left err -> error (show err)
+          Right compiled -> do
+            programParams (compiledProgram compiled) @?= programParams tuned
+            map sideQuestions (foldParams (compiledProgram compiled)) @?= [[login]],
+      testCase "A document without side questions keeps its bytes" $ do
+        let bytes = encodeCompiled (compile identity (mapParams (setDecisionSetting "flag" (NoulSetting 0.7)) qaBase))
+            text = T.pack (show bytes)
+        assertBool "no new keys are written" (not (contains "sideQuestions" text || contains "combiners" text))
+        case decodeCompiledOnto qaBase bytes of
+          Left err -> error (show err)
+          Right compiled -> encodeCompiled compiled @?= bytes,
       StructureSpec.tests,
       m0_identity,
       m1_baseline,

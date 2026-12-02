@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-02
+* **Addition**: FRIC-4 records slowdown environment friction with mori://shinzui/shikumi: System One loopback tests time out under parallel load
+
 ## 2026-11-19
 
 * **Update**: FRIC-3 accepted: Accepted: a local build-cache defect with a cheap workaround, not a repository surface to change.

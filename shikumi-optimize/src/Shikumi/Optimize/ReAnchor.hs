@@ -15,9 +15,7 @@ where
 
 import Baikai (Response)
 import Control.Monad (foldM, when)
-import Data.Aeson (ToJSON, Value (..), object, (.=))
-import Data.Aeson.Key qualified as K
-import Data.Aeson.KeyMap qualified as KM
+import Data.Aeson (ToJSON)
 import Data.List (nub)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (fromMaybe)
@@ -28,10 +26,8 @@ import Effectful.Concurrent (Concurrent)
 import Effectful.Error.Static (Error, throwError)
 import Effectful.Prim.IORef (Prim, newIORef, readIORef)
 import GHC.Generics (Generic)
-import Shikumi.Adapter (evidenceSchema, responseValue)
 import Shikumi.Compile.Types (CompiledProgram (..))
 import Shikumi.Decision
-import Shikumi.Decision.Runtime (decodeDecisionEvidence, evidenceOf)
 import Shikumi.Decision.Setting
 import Shikumi.Effect.Time (Time)
 import Shikumi.Error (ShikumiError (..))
@@ -220,11 +216,4 @@ reAnchorWith cfg session train metric original = do
     safeMaximum xs = Just (maximum xs)
 
 readEvidence :: Judgment -> Response -> Either ShikumiError FieldEvidence
-readEvidence j response = case evidenceOf [j] response of
-  Just result -> result >>= \fields -> maybe (Left (MissingField (judgmentField j))) Right (Map.lookup (judgmentField j) fields)
-  Nothing -> do
-    value <- responseValue (evidenceSchema (object ["properties" .= object []]) [j]) response
-    raw <- case value of
-      Object fields -> maybe (Left (MissingField (judgmentField j))) Right (KM.lookup (K.fromText (judgmentField j)) fields)
-      _ -> Left (SchemaMismatch "ReAnchor: expected evidence object")
-    decodeDecisionEvidence j raw
+readEvidence j response = responseEvidence [j] response >>= maybe (Left (MissingField (judgmentField j))) Right . Map.lookup (judgmentField j)
