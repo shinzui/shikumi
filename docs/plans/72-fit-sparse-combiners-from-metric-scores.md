@@ -72,6 +72,10 @@ The optimizer that feeds this code real evidence is a separate plan, `docs/plans
   Rationale: The reference uses the configured penalty for its side-free fit; with none it is 1. A single forward nudge can push the last cut past `levels - 1` when several cuts pile up at the top.
   Date: 2026-12-01
 
+- Decision: Choose the penalty by the one-standard-error rule (the smallest C whose cross-fitted loss is within one standard error of the lowest), not by the lowest loss.
+  Rationale: Found while implementing `docs/plans/73-fit-and-select-side-questions-against-a-metric.md`: at the lowest-loss penalty a noise question kept a weight of about 0.9 on that plan's planted fixture, so the returned program asked it. This is glmnet's `lambda.1se` rule; standard errors use Kish's effective sample size of the weighted target rows. The planted tests in this plan still pass.
+  Date: 2026-12-02
+
 - Decision: `optimalityGap` takes a `Problem` value (`LassoProblem`, `LogisticProblem`, `MultinomialProblem`) and the fitted predictors.
   Rationale: The plan does not fix its signature; one function over a closed sum keeps the three objectives' conditions side by side.
   Date: 2026-12-01

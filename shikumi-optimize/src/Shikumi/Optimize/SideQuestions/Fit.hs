@@ -167,8 +167,8 @@ fitField opts@(FitOptions supplied cw foldsOpt _) j evidence sides table = do
   c <- case (supplied, foldsOpt) of
     (Just c, _) -> Right c
     (Nothing, Just fs) | nSide > 0 -> do
-      scored <- traverse (\c -> (\preds -> (roundTo 6 (fitLoss (judgmentKind j) table preds), c)) <$> crossPredict (perFoldAt c fs) fs) penaltyGrid
-      Right (snd (minimum scored))
+      scored <- traverse (\c -> (\preds -> (c, fitLosses (judgmentKind j) table preds)) <$> crossPredict (perFoldAt c fs) fs) penaltyGrid
+      Right (oneStandardError scored)
     _ -> Right 1
   let full = fitOn c every
   case foldsOpt of
@@ -235,12 +235,34 @@ fitCombiner c cw j nSide feats table = case judgmentKind j of
             count t = fromIntegral (length (filter (== (round t :: Int)) (map round targets)))
          in [w * total / (classes * count t) | (w, t) <- zip ws targets]
 
--- | Weighted cross-entropy of the target answers (yes/no, choice) or squared
--- error (score) of predictions, over the 'metricTargets' rows.
-fitLoss :: JudgmentKind -> [[Double]] -> [Corrected] -> Double
-fitLoss kind table preds = case rowsT of
-  [] -> 0
-  _ -> sum [w * loss (predV V.! i) t | (i, t, w) <- rowsT] / sum [w | (_, _, w) <- rowsT]
+-- | The strongest penalty (smallest @C@) whose cross-fitted loss is within one
+-- standard error of the lowest loss: glmnet's @lambda.1se@ rule, which keeps
+-- the fit sparse when weaker penalties gain only noise. Losses are compared
+-- after rounding to six digits, so ties go to the stronger penalty.
+oneStandardError :: [(Double, [(Double, Double)])] -> Double
+oneStandardError scored = case sortOn fst [(roundTo 6 m, c) | (c, m, _) <- stats] of
+  [] -> 1
+  (best, _) : _ ->
+    let se = maximum (0 : [e | (_, m, e) <- stats, roundTo 6 m == best])
+     in minimum (1e300 : [c | (c, m, _) <- stats, roundTo 6 m <= best + se])
+  where
+    stats = [(c, m, e) | (c, ls) <- scored, let (m, e) = weightedMeanAndError ls]
+
+-- | The weighted mean of @(loss, weight)@ pairs and its standard error, using
+-- Kish's effective sample size.
+weightedMeanAndError :: [(Double, Double)] -> (Double, Double)
+weightedMeanAndError ls
+  | total <= 0 = (0, 0)
+  | otherwise = (m, if effective > 1 then sqrt (variance / effective) else 0)
+  where
+    total = sum (map snd ls)
+    m = sum [l * w | (l, w) <- ls] / total
+    variance = sum [w * (l - m) ^ (2 :: Int) | (l, w) <- ls] / total
+    effective = total * total / sum [w * w | (_, w) <- ls]
+
+-- | Per 'metricTargets' row, the loss of the prediction and the row's weight.
+fitLosses :: JudgmentKind -> [[Double]] -> [Corrected] -> [(Double, Double)]
+fitLosses kind table preds = [(loss (predV V.! i) t, w) | (i, t, w) <- rowsT]
   where
     rowsT = metricTargets kind table
     predV = V.fromList preds
