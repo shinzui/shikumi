@@ -95,7 +95,7 @@ No ADR covers side questions yet. EP-71 creates one (the next free handle on 202
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
 | 71 | Ask side questions and combine their evidence in decision programs | [71-ask-side-questions-and-combine-their-evidence-in-decision-programs.md](../plans/71-ask-side-questions-and-combine-their-evidence-in-decision-programs.md) | None | None | Complete |
-| 72 | Fit sparse combiners from metric scores | [72-fit-sparse-combiners-from-metric-scores.md](../plans/72-fit-sparse-combiners-from-metric-scores.md) | EP-71 M1 (the `Shikumi.Decision.Side` types and `applyCombiner`) | None | Not Started |
+| 72 | Fit sparse combiners from metric scores | [72-fit-sparse-combiners-from-metric-scores.md](../plans/72-fit-sparse-combiners-from-metric-scores.md) | EP-71 M1 (the `Shikumi.Decision.Side` types and `applyCombiner`) | None | In Progress |
 | 73 | Fit and select side questions against a metric | [73-fit-and-select-side-questions-against-a-metric.md](../plans/73-fit-and-select-side-questions-against-a-metric.md) | EP-71, EP-72 | None | Not Started |
 | 74 | Propose and search side question lists by reflection | [74-propose-and-search-side-question-lists-by-reflection.md](../plans/74-propose-and-search-side-question-lists-by-reflection.md) | EP-71 M1 (the `SideQuestion` type, for its milestone 1); EP-73 (for milestones 2 and 3) | None | Not Started |
 

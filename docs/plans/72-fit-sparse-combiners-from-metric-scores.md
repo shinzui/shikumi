@@ -11,6 +11,12 @@ provenance:
     model: "claude-fable-5-2"
     harness: "claude-code"
     at: 2026-12-01T23:53:44Z
+  revisions:
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-02T05:50:07Z
+      mode: "implement"
+      note: "implement the sparse combiner fitting code"
 ---
 
 # Fit sparse combiners from metric scores
@@ -32,7 +38,7 @@ The optimizer that feeds this code real evidence is a separate plan, `docs/plans
 
 ## Progress
 
-- [ ] Milestone 1: `Shikumi.Optimize.SideQuestions.Regression` solves the weighted L1-penalized least squares, two-class logistic and many-class logistic problems, and its tests verify each solution against the optimality conditions on fixed synthetic data.
+- [x] Milestone 1: `Shikumi.Optimize.SideQuestions.Regression` solves the weighted L1-penalized least squares, two-class logistic and many-class logistic problems, and its tests verify each solution against the optimality conditions on fixed synthetic data. (2026-12-01: `cabal test shikumi-optimize -p SideRegression` passes 12 cases in 0.5 s; every gap is below `1e-5` at three penalties per solver.)
 - [ ] Milestone 2: `Shikumi.Optimize.SideQuestions.Fit` turns answer scores into targets, fits a combiner per decision kind, cross-fits, chooses the penalty, and fits Score knots; the planted-question tests pass for Noul, Choice and Score.
 - [ ] Milestone 3: `reanchorSetting` converts a fit with no side questions into a decision setting for each kind, every returned setting passes `validateSetting`, and the ADR records the solver choice.
 
@@ -43,6 +49,14 @@ The optimizer that feeds this code real evidence is a separate plan, `docs/plans
 
 
 ## Decision Log
+
+- Decision: Solve both logistic problems by damped Newton steps whose quadratic models are minimized by the lasso's coordinate descent (the glmnet method), instead of proximal gradient descent.
+  Rationale: The plan names this method as the fallback if proximal gradient misses the gap tolerance. Choosing it from the start costs no extra code (the weighted lasso is shared by all three solvers), converges in tens of steps rather than thousands, and soft-thresholding yields exact zeros. Each Newton step is accepted only after an Armijo backtracking test on the true objective, so the objective never rises. A multinomial step updates one class at a time with the exact Hessian of that class's block.
+  Date: 2026-12-01
+
+- Decision: `optimalityGap` takes a `Problem` value (`LassoProblem`, `LogisticProblem`, `MultinomialProblem`) and the fitted predictors.
+  Rationale: The plan does not fix its signature; one function over a closed sum keeps the three objectives' conditions side by side.
+  Date: 2026-12-01
 
 - Decision: Implement the solvers in Haskell over plain lists or unboxed vectors, with no new package dependency.
   Rationale: The problems have at most a few hundred rows and about sixteen columns. A numeric dependency (BLAS, or a Python bridge to scikit-learn) would burden every user of `shikumi-optimize` for a few hundred lines of code whose correctness can be checked directly.
