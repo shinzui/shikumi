@@ -11,6 +11,12 @@ provenance:
     model: "claude-fable-5-2"
     harness: "claude-code"
     at: 2026-12-01T23:53:44Z
+  revisions:
+    - model: "claude-fable-5-2"
+      harness: "claude-code"
+      at: 2026-12-02T01:54:24Z
+      mode: "update"
+      note: "add a capability record for scoped model pinning (withModel)"
 ---
 
 # Propose and search side question lists by reflection
@@ -40,7 +46,7 @@ The behaviour is visible in an offline example, `cabal run jitsurei-side-questio
 
 - [ ] Milestone 1: a scope can pin its model with `withModel`; the proposer program, the cleaning of proposed questions, and the rendering of the reflection inputs exist and are tested without any optimizer.
 - [ ] Milestone 2: `sideQuestionsWith` searches across proposals and returns the best list through the engine's selection; the scripted-reflection tests pass, including a run where the student and the reflection model are different models.
-- [ ] Milestone 3: the user guide, the capability record, the runnable example and the ADRs are complete, and the cross-plan acceptance gate passes.
+- [ ] Milestone 3: the user guide, the two capability records (scoped model pinning and side-question optimization), the runnable example and the ADRs are complete, and the cross-plan acceptance gate passes.
 
 
 ## Surprises & Discoveries
@@ -52,6 +58,10 @@ The behaviour is visible in an offline example, `cabal run jitsurei-side-questio
 
 - Decision: Add `withModel` to `Shikumi.Routing`, which routes the requests of a scope to a given model and marks them so the ambient router passes them through.
   Rationale: Routing today has one ambient model for a whole run (`runRouting`), and the router overwrites the model of every request. This optimizer needs two models in one run: a judgment-only model for the student and a generative model for reflection. A marker on already-routed requests is the smallest change that cannot affect existing callers, because only marked requests behave differently.
+  Date: 2026-12-01
+
+- Decision: Give `withModel` its own capability record, `docs/capabilities/scoped-model-pinning.md`, separate from the side-question optimization record.
+  Rationale: Requested by the user on 2026-12-01. `withModel` is usable by any program that needs two models in one run (a judge beside a student, a cheap first pass beside a strong second), so a consumer should be able to find it without reading about this optimizer. The optimizer's record lists it under `requires`.
   Date: 2026-12-01
 
 - Decision: Each proposal's parent is the list with the highest mean score on the search examples so far, and every cleaned, new proposal is evaluated on all search examples.
@@ -172,7 +182,13 @@ User guide. In `docs/user/decisions-and-calibration.md` add a section "Find side
 
 Example. Add `shikumi-jitsurei/app/SideQuestions.hs` and an executable stanza `jitsurei-side-questions` in `shikumi-jitsurei/shikumi-jitsurei.cabal` modelled on `jitsurei-gepa-objectives` (see `shikumi-jitsurei/app/GepaObjectives.hs`), and list it in `shikumi-jitsurei/app/Main.hs`. It runs fully offline on the planted fixture with a scripted reflection model and prints the student's and the compiled program's held-out accuracy, the chosen option per output, and the surviving questions with their weights.
 
-Capability record. Add `docs/capabilities/side-question-optimization.md` using `docs/capabilities/reanchor-decision-calibration.md` as the template for frontmatter and sections. Allocate its handle with `okf id next docs/capabilities --profile docs/capabilities/profile.dhall CAP` (CAP-48 was next on 2026-12-01). List the interface modules, the tests and guide as evidence, the capabilities it requires (the ReAnchor and persistent-settings records), and the limits. Validate the bundle with the same `okf validate` invocation `just check-adr` uses, pointed at `docs/capabilities` and its profile.
+Capability records. Two records, written in this order because the second requires the first. Allocate each handle with `okf id next docs/capabilities --profile docs/capabilities/profile.dhall CAP` immediately before creating its file (CAP-48 was next on 2026-12-01, so the two are expected to be CAP-48 and CAP-49).
+
+First, `docs/capabilities/scoped-model-pinning.md`, titled "Scoped model pinning", for `withModel`. Use `docs/capabilities/resilient-runtime-routing.md` (CAP-4, ambient routing) as the template for frontmatter and sections. Its `packages` is `shikumi`, its `interface` is `Shikumi.Routing`, and its `requires` is CAP-4. Set `status`, `stability` and `since` the way the most recently added record in the bundle does for work that is merged but not yet released. Its evidence is the `withModel` cases this plan's milestone 1 adds to `shikumi/test/RoutingSpec.hs` (a pinned scope reaches the base interpreter with the pinned model and with options realized for it; unmarked requests are unchanged), the two-model test of milestone 2 as a second test entry, and the `withModel` passage in `docs/user/effects-and-runtime.md` as the guide entry. The body says, in plain terms: what it is for (running part of a program on a different model from the ambient one, for example a generative reflection or judge model beside a judgment-only student); that the scope is lexical (it covers the requests made inside the wrapped action and nothing after it); that the innermost `withModel` wins when scopes nest; that pinned requests are realized once for the pinned model and then passed through by the ambient router, so request defaults and capability selection follow the pinned model; and the limits (it chooses a model, not a provider configuration or credentials, which still come from the installed interpreter; it does not change retry, rate-limit or budget policy, which apply to pinned requests like any others). If milestone 1's implementation settled any of these differently, the record states what the code does and this plan's Decision Log records the difference.
+
+Second, `docs/capabilities/side-question-optimization.md`, using `docs/capabilities/reanchor-decision-calibration.md` as the template. List the interface modules, the tests and guide as evidence, the capabilities it requires (the ReAnchor record, the persistent-settings record, and the scoped model pinning record just created), and the limits.
+
+Add both records to `docs/capabilities/index.md` and record each with `okf log add` in the way the bundle's `log.md` shows for earlier records. Validate the bundle with the same `okf validate` invocation `just check-adr` uses, pointed at `docs/capabilities` and its profile.
 
 ADRs. Create a short ADR for the routing change (allocate with `okf id next docs/adr --profile docs/adr/profile.dhall ADR`): a scope may pin its model; pinned requests are realized once, marked, and passed through by the ambient router; unmarked requests are unaffected; request defaults and capability selection follow the pinned model. Complete the side-questions ADR with the search rule (best-mean parent, every cleaned new proposal evaluated on the search examples, ties to fewer questions) and the treatment of proposed text as untrusted input. Add a sentence to ADR-5 pointing to it. Record each change with `okf log add` as `agents/skills/exec-plan/ADR.md` describes.
 
@@ -224,7 +240,7 @@ Milestone 1 is accepted when the routing tests show a pinned scope reaching the 
 
 Milestone 2 is accepted when the scripted-reflection tests pass as described, in particular: the returned program asks exactly the helpful question; held-out accuracy exceeds 0.8 against a student near 0.5; a failed reflection reply and an exhausted budget both yield a valid returned program; and the two-model test shows each kind of request reaching its own model.
 
-Milestone 3 is accepted when `cabal run jitsurei-side-questions` prints a compiled accuracy above the student's, the guide's code compiles (place it in a test or the example so it is checked), both bundle validations pass, and the gate commands succeed with no local dependency override. Live provider calls are not part of acceptance.
+Milestone 3 is accepted when `cabal run jitsurei-side-questions` prints a compiled accuracy above the student's, both capability records exist with every evidence path resolving to a file in the working tree and the side-question record naming the scoped model pinning record's handle under `requires`, the guide's code compiles (place it in a test or the example so it is checked), both bundle validations pass, and the gate commands succeed with no local dependency override. Live provider calls are not part of acceptance.
 
 
 ## Idempotence and Recovery

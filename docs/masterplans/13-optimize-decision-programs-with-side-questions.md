@@ -10,6 +10,12 @@ provenance:
     model: "claude-fable-5-2"
     harness: "claude-code"
     at: 2026-12-01T23:53:44Z
+  revisions:
+    - model: "claude-fable-5-2"
+      harness: "claude-code"
+      at: 2026-12-02T01:54:24Z
+      mode: "update"
+      note: "add a capability record for scoped model pinning (withModel)"
 ---
 
 # Optimize decision programs with side questions
@@ -41,7 +47,7 @@ When the initiative is complete a Shikumi user can write the following (names ar
 
 The student and the reflection model are usually different models (a judgment-only model and a generative one), so the initiative also lets one scope of a run be routed to a second model. The user can also supply a fixed list of side questions (for example a list found on another model) and only fit and select, save the compiled program as JSON and load it later, and read a report that states which option each output chose, the held-out scores of every option, the surviving questions and their weights.
 
-In scope: side questions and combiners as serialized node parameters in the core `shikumi` package, applied on both the System One and the generative evidence path, for blocking and streamed predictions; the pure regression and fitting code; the fit-and-select engine inside the shared optimizer session; the reflection proposer and the search loop; user documentation, a capability record, a runnable offline example, and the ADR that records the durable boundaries.
+In scope: side questions and combiners as serialized node parameters in the core `shikumi` package, applied on both the System One and the generative evidence path, for blocking and streamed predictions; the pure regression and fitting code; the fit-and-select engine inside the shared optimizer session; the reflection proposer and the search loop; user documentation, capability records for the optimizer and for scoped model pinning, a runnable offline example, and the ADR that records the durable boundaries.
 
 Explicitly excluded: side questions of kind Choice or Score (side questions are always yes/no); programs with more than one node that has decision outputs, or whose decision node runs more than once per example; exposing side answers in the typed output `o`; evolving the program's own question wording or its demonstrations (other optimizers do that); passing metric feedback text to the reflection model (the metric type carries only a score); a dependency on scikit-learn, BLAS or any numeric library; bit-for-bit parity with the reference's fitted weights; running live provider calls in CI; a `shikumi-cli` command (the CLI exposes no optimizer today).
 
@@ -55,7 +61,7 @@ The work splits into four child plans by capability. Each produces a behaviour t
 - **EP-71, runtime.** A decision node can carry side questions and combiners in its `Params`. It asks the side questions in its one request, combines their evidence locally and returns the unchanged output type. Demonstrable alone with hand-written parameters.
 - **EP-72, fitting.** Pure numeric code: sparse regressions, the conversion from metric scores to regression targets, cross-fitting, penalty choice, score cut search and recalibration. No model calls. Demonstrable alone on synthetic data.
 - **EP-73, fit and select.** Given a *fixed* list of side questions, an optimizer probes the decision model, scores every possible answer with the metric, fits combiners through EP-72, compares the three options per output on held-out examples, and returns the compiled program with a report. This is useful on its own: it is how a list found on one model is reused on another.
-- **EP-74, propose and search.** The reflection proposer program, the example records it reads, the search loop that evolves a list across a few proposals, the small routing addition that lets the reflection calls go to a different model from the student's, and the user-facing documentation, example and capability record for the whole feature.
+- **EP-74, propose and search.** The reflection proposer program, the example records it reads, the search loop that evolves a list across a few proposals, the small routing addition that lets the reflection calls go to a different model from the student's, and the user-facing documentation, example and capability records: one for the optimizer and one for scoped model pinning (`withModel`), which is usable on its own.
 
 The guiding principles were: one owner per shared interface; a pure layer that can be tested without a model; and an optimizer that is already useful before any reflection model is involved.
 
@@ -139,7 +145,7 @@ EP-72 produces `Combiner` values and calls `originalFeatures` and `applyCombiner
 
 **Fixtures (ADR-9).** EP-71 adds to `shikumi-testing` a System One responder that answers side questions from a caller-supplied function. EP-73 adds a fixture task with one planted helpful side question; EP-74 reuses it.
 
-**Documentation.** EP-71 documents the runtime parameters in `docs/user/decisions-and-calibration.md`. EP-74 owns the optimizer section in that guide and in `docs/user/evaluation-and-optimization.md`, the capability record in `docs/capabilities/`, and the offline example in `shikumi-jitsurei/app/`.
+**Documentation.** EP-71 documents the runtime parameters in `docs/user/decisions-and-calibration.md`. EP-74 owns the optimizer section in that guide and in `docs/user/evaluation-and-optimization.md`, the two capability records in `docs/capabilities/` (side-question optimization, and scoped model pinning for `withModel`), and the offline example in `shikumi-jitsurei/app/`.
 
 Decisions that deserve ADR records, and their owners:
 
