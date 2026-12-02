@@ -5,7 +5,7 @@ description: Store yes/no side questions and per-field combiners in a decision n
 docId: ADR-19
 status: Accepted
 date: 2026-12-01
-timestamp: 2026-12-02T06:30:00Z
+timestamp: 2026-12-02T09:00:00Z
 generated:
   by: agent:anthropic/claude-opus-5-5
   at: 2026-12-01T23:59:00Z
@@ -78,7 +78,21 @@ scikit-learn's `liblinear`, which penalizes the intercept; the contract is
 behavioural (exact zero weights for unhelpful questions at an adequate penalty,
 held-out improvement), checked against first-order optimality conditions. No
 numeric library is a dependency. Fitting calls core's `originalFeatures`,
-`applyCombiner` and `applyKnots` rather than restating them.
+`applyCombiner` and `applyKnots` rather than restating them. When the penalty is
+chosen by cross-fitting, the strongest penalty whose cross-fitted loss is within
+one standard error of the lowest is used (glmnet's `lambda.1se`): the
+lowest-loss penalty routinely leaves a weak weight on a question that is pure
+noise.
+
+The optimizer that fits a fixed list (`fitSideQuestionsWith`) chooses per output,
+on held-out check examples, between the student's answer, a recalibrated answer
+with no side questions and the combined answer, by greedy search in which a
+change must raise the check score by more than `1e-12`, so ties keep the simpler
+option. An output that uses a combiner has its yes/no threshold or choice
+weights cleared, because those fits target the best answer directly; a score
+keeps its cuts, which the combiner's knots map onto. Questions no chosen
+combiner weights above `1e-6` are dropped, and the program is measured again
+when any were.
 
 ## Consequences
 

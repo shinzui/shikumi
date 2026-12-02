@@ -11,6 +11,12 @@ provenance:
     model: "claude-fable-5-2"
     harness: "claude-code"
     at: 2026-12-01T23:53:44Z
+  revisions:
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-02T06:25:50Z
+      mode: "implement"
+      note: "EP-73 implemented: engine, selection, fixtures, ADR-5 and ADR-19 amended"
 ---
 
 # Fit and select side questions against a metric
@@ -40,14 +46,16 @@ Inventing the questions with a reflection model is a separate plan, `docs/plans/
 
 ## Progress
 
-- [ ] Milestone 1: the engine probes the model through replay, builds the answer-score table by fixing the decision node's answer, and fits combiners; a test shows the planted question earning weight, the noise question earning none, and a repeated evaluation making no new model call.
-- [ ] Milestone 2: `fitSideQuestionsWith` selects per output on held-out examples, drops unused questions, verifies the returned program, and reports; the three fixture outcomes in Purpose pass on the judgment-only stub and the planted case passes on a generative stub.
-- [ ] Milestone 3: unsupported programs and exhausted budgets are handled as specified, the returned program survives save and load, ADR-5 and the side-questions ADR are amended, and the full suite passes.
+- [x] Milestone 1: the engine probes the model through replay, builds the answer-score table by fixing the decision node's answer, and fits combiners; a test shows the planted question earning weight, the noise question earning none, and a repeated evaluation making no new model call. (2026-12-02: `engine: planted question earns weight, noise earns zero` passes: the urgent table equals the 0/1 table, the noise weight is exactly `0.0`, cross-fitted fit-row accuracy is above 0.8 against a baseline near 0.5, and the second evaluation sends no request.)
+- [x] Milestone 2: `fitSideQuestionsWith` selects per output on held-out examples, drops unused questions, verifies the returned program, and reports; the three fixture outcomes in Purpose pass on the judgment-only stub and the planted case passes on a generative stub. (2026-12-02: the planted, wrong cut-off, already-right, several-outputs, dataset-metric and generative cases pass.)
+- [x] Milestone 3: unsupported programs and exhausted budgets are handled as specified, the returned program survives save and load, ADR-5 and the side-questions ADR are amended, and the full suite passes. (2026-12-02: the refusal, budget and save-and-load cases pass; ADR-5 and ADR-19 are amended; `cabal test shikumi-optimize` passes 178 tests, `just check-adr` and `just check-haddock shikumi-optimize shikumi-testing` pass.)
 
 
 ## Surprises & Discoveries
 
-(None yet.)
+- 2026-12-02: With the penalty chosen at the lowest cross-fitted loss (the rule EP-72 shipped), the noise question kept a weight of about 0.9 on the planted fixture, so the returned program asked both questions in the three-output case. Plan 72's Surprises had predicted that a noise question could survive the cross-fitted penalty. The fix was in plan 72's code: `fitField` now uses the one-standard-error rule (the strongest penalty within one standard error of the lowest loss), after which the noise weight is exactly zero in every case here and plan 72's own tests still pass.
+- 2026-12-02: On the generative route the routed request carries no decision-schema stamp, so `requestJudgmentNames` returns nothing and a stub cannot tell which side questions were asked from it. The JSON fixture responder reads the property names of the request's response schema instead.
+- 2026-12-02: Selecting needs no cross-fitted pass over the fit rows: the probe alone yields the fits, and every comparison is made on the check set. `fitSideQuestionsWith` therefore calls `selectAndBuild` directly rather than evaluating the list on fit rows first, which saves `k` candidate slots.
 
 
 ## Decision Log
@@ -68,6 +76,22 @@ Inventing the questions with a reflection model is a separate plan, `docs/plans/
   Rationale: The reference scores the combiner with the full question list and then drops zero-weight questions without asking again. On a generative model, dropping questions changes the request and can change the answers. The reported number must be the returned program's own.
   Date: 2026-12-01
 
+- Decision: Refuse a program whose decision node has an output that is not a probability-backed decision field (including a native boolean or enum).
+  Rationale: Answer fixing hands the node a reply built with `evidenceResponse`, which carries only decision evidence; decoding it would fail on any other output. Refusing before any request is better than failing mid-run. Found while implementing.
+  Date: 2026-12-02
+
+- Decision: Fit combiners only for outputs whose answer-score table is informative (some example's answers score differently); other outputs keep the student's answer and are not recalibrated. The folds are stratified by the best answers of the first informative output.
+  Rationale: A metric that ignores an output gives it a constant table, from which nothing can be fitted; fitting would only add noise.
+  Date: 2026-12-02
+
+- Decision: Evaluating the empty list installs the combiners fitted with no side columns (a recalibration of the model's own answer); `correctAnswer` is `null` for held-out rows.
+  Rationale: The empty list is plan 74's first search candidate and must be scored like any other list. Held-out examples have no answer-score table.
+  Date: 2026-12-02
+
+- Decision: When a returned program must be measured again (questions were dropped) and does not beat the student, fall back to the best measured assignment without side questions, preferring fewer recalibrated outputs on ties, then the student.
+  Rationale: Every candidate in that fallback set was already measured on the check set, so no further pass is needed.
+  Date: 2026-12-02
+
 - Decision: Identify examples by their position in the dataset, and score cross-fitted predictions with one pass per fold.
   Rationale: The optimizer is polymorphic in the input type and cannot hash inputs. A pass per fold needs no per-example state.
   Date: 2026-12-01
@@ -75,7 +99,11 @@ Inventing the questions with a reflection model is a separate plan, `docs/plans/
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Completed 2026-12-02. `Shikumi.Optimize.SideQuestions` (`fitSideQuestionsWith`, `fitSideQuestions`, `SideQuestionsConfig`, `SideQuestionsReport`) and `Shikumi.Optimize.SideQuestions.Engine` (`newEngine`, `evaluateList`, `selectAndBuild`, `engineDecisionFields`, `engineTaskState`, plus accessors and `seededShuffle` for plan 74) exist; `Shikumi.Testing.SideQuestionFixtures` provides the generator and three responders. On the planted fixture the returned program asks only `mentions_outage` and its accuracy on unseen tickets is above 0.8 against a student near 0.5; the wrong cut-off case returns a threshold between 0.15 and 0.35; the already-right case returns the student's parameters unchanged. The report's `selected` equals an independent evaluation of the returned program on the check set, and `decisionCalls` equals the stub's request count.
+
+The interface differs from the plan in small ways: `newEngine` takes `EngineOptions` with `defaultEngineOptions`; `runResponsesWith` was added to the replay module alongside `replayStoreSize`; `checkQuestions`, `stoppedReport` and the `engine*` accessors are extra exports.
+
+The lesson for plan 74: the penalty rule matters more than the solver for whether useless questions vanish, and the one-standard-error rule is now the default. No friction entries were recorded under this plan.
 
 
 ## Context and Orientation

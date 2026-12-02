@@ -1,6 +1,12 @@
 # Bundle Update Log
 
 ## 2026-12-02
+
+* **Update**: ADR-19: record the one-standard-error penalty rule, the per-output selection rule, and the clearing of thresholds and weights under a combiner.
+
+
+* **Update**: ADR-5: describe the side-question optimizer's use of the search session: replay for every pass, local answer fixing, one decision node run once per example, the returned program measured on check examples, and fallback on a budget stop.
+
 * **Update**: ADR-19: record that combiners are fitted by in-repository solvers with an unpenalized intercept and unstandardized features, so weights differ from scikit-learn's.
 
 ## 2026-12-01

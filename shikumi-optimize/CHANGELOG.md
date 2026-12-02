@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Added
+
+- Add `Shikumi.Optimize.SideQuestions`: `fitSideQuestionsWith` and `fitSideQuestions`
+  take a fixed list of side questions, fit a combiner per decision output from metric
+  scores, choose per output on held-out check examples between the student's answer, a
+  recalibrated answer and the combined answer, drop unused questions and return the
+  program with a `SideQuestionsReport`. `Shikumi.Optimize.SideQuestions.Engine` exposes
+  the engine for search strategies.
+- Add `Shikumi.Optimize.SideQuestions.Fit` and `Shikumi.Optimize.SideQuestions.Regression`:
+  sparse combiner fitting (lasso, L1 logistic and multinomial regressions), cross-fitting
+  with the one-standard-error penalty rule, score knots, and recalibration without side
+  questions.
+- Add `replayStoreSize` and `runResponsesWith` to `Shikumi.Optimize.ReAnchor.Replay`.
+
 ## 0.4.0.0 — 2026-11-23
 
 ### Breaking

@@ -24,6 +24,7 @@ import ReAnchorSpec qualified
 import SearchSpec qualified
 import SeedingSpec qualified
 import SideFitSpec qualified
+import SideQuestionsSpec qualified
 import SideRegressionSpec qualified
 import StructureSpec qualified
 import Test.Tasty (defaultMain, testGroup)
@@ -36,6 +37,7 @@ main =
       [ StructureSpec.tests,
         SideRegressionSpec.tests,
         SideFitSpec.tests,
+        SideQuestionsSpec.tests,
         OptimizeSpec.tests,
         LabeledFewShotSpec.tests,
         BootstrapSpec.tests,

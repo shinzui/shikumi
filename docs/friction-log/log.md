@@ -1,6 +1,9 @@
 # Bundle Update Log
 
 ## 2026-12-02
+
+* **Addition**: FRIC-5 records slowdown environment friction with mori://shinzui/shikumi: System One loopback tests time out under parallel load (again)
+
 * **Addition**: FRIC-4 records slowdown environment friction with mori://shinzui/shikumi: System One loopback tests time out under parallel load
 
 ## 2026-11-19

@@ -5,7 +5,7 @@ description: Separate shared operation admission and candidate lifecycle from se
 docId: ADR-5
 status: Accepted
 date: 2026-09-07
-timestamp: 2026-11-19T00:33:09Z
+timestamp: 2026-12-02T09:00:00Z
 generated:
   by: process:codex
   at: 2026-09-07T04:01:05Z
@@ -76,6 +76,22 @@ exactly on rejection. setSelectedCandidate pins that accepted completed reservat
 so generic objective ranking cannot override an additional strategy gate. The
 reported frontier contains that retained reservation; validation-only candidates
 and rejected training trials remain diagnostic.
+
+The side-question optimizer (`Shikumi.Optimize.SideQuestions`) follows the same
+pattern. Every pass, including the student's baseline, the probe that asks a
+list of side questions and every comparison on check examples, runs through one
+run-local replay store above admission; the store's size is the number of real
+decision requests the run sent. The passes that score every possible answer
+replace the decision node's reply with local synthetic evidence that puts all
+probability on one answer; that reply never reaches a provider, the cache or
+admission. Answer fixing is well defined only for one node with decision outputs
+that runs once per example, so other programs are refused with
+`ValidationFailure`, before any request when the shape shows it and after the
+baseline pass when the count of decision replies does. The program it returns is
+measured on held-out check examples before return, and that measuring pass is
+the one pinned with `setSelectedCandidate`. When the budget stops a pass, the
+run returns the best already-measured choice without side questions, or the
+student, rather than failing.
 
 ## Consequences
 

@@ -51,6 +51,7 @@ library
     Shikumi.Testing.Fixtures
     Shikumi.Testing.Response
     Shikumi.Testing.Responses
+    Shikumi.Testing.SideQuestionFixtures
     Shikumi.Testing.StubLLM
     Shikumi.Testing.SystemOne
     Shikumi.Testing.Transport

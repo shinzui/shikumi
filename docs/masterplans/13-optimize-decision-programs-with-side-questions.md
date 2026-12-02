@@ -96,8 +96,8 @@ No ADR covers side questions yet. EP-71 creates one (the next free handle on 202
 |---|-------|------|-----------|-----------|--------|
 | 71 | Ask side questions and combine their evidence in decision programs | [71-ask-side-questions-and-combine-their-evidence-in-decision-programs.md](../plans/71-ask-side-questions-and-combine-their-evidence-in-decision-programs.md) | None | None | Complete |
 | 72 | Fit sparse combiners from metric scores | [72-fit-sparse-combiners-from-metric-scores.md](../plans/72-fit-sparse-combiners-from-metric-scores.md) | EP-71 M1 (the `Shikumi.Decision.Side` types and `applyCombiner`) | None | Complete |
-| 73 | Fit and select side questions against a metric | [73-fit-and-select-side-questions-against-a-metric.md](../plans/73-fit-and-select-side-questions-against-a-metric.md) | EP-71, EP-72 | None | Not Started |
-| 74 | Propose and search side question lists by reflection | [74-propose-and-search-side-question-lists-by-reflection.md](../plans/74-propose-and-search-side-question-lists-by-reflection.md) | EP-71 M1 (the `SideQuestion` type, for its milestone 1); EP-73 (for milestones 2 and 3) | None | Not Started |
+| 73 | Fit and select side questions against a metric | [73-fit-and-select-side-questions-against-a-metric.md](../plans/73-fit-and-select-side-questions-against-a-metric.md) | EP-71, EP-72 | None | Complete |
+| 74 | Propose and search side question lists by reflection | [74-propose-and-search-side-question-lists-by-reflection.md](../plans/74-propose-and-search-side-question-lists-by-reflection.md) | EP-71 M1 (the `SideQuestion` type, for its milestone 1); EP-73 (for milestones 2 and 3) | None | In Progress |
 
 Status values: Not Started, In Progress, Complete, Cancelled.
 
@@ -164,12 +164,16 @@ Decisions that deserve ADR records, and their owners:
 
 ## Progress
 
-EP-71 (2026-12-01) and EP-72 (2026-12-02) are complete: the runtime, the shared evidence reader, the fitting code and ADR-19 are in place. EP-73 is unblocked; EP-74 milestone 1 can proceed in parallel, and its later milestones wait on EP-73. There is no blocked plan and no external dependency: Baikai and `typesafe-hs` already carry everything the judgment route needs.
+EP-71 (2026-12-01), EP-72 and EP-73 (2026-12-02) are complete: the runtime, the fitting code, and the fit-and-select optimizer with its engine are in place, with ADR-5 and ADR-19 amended. EP-74 is in progress and unblocked. There is no blocked plan and no external dependency: Baikai and `typesafe-hs` already carry everything the judgment route needs.
 
 - [ ] Cross-plan gate: the end-to-end offline acceptance in EP-74 passes with the published dependency cohort and no local override, `just check-adr` passes, and the full repository test suite passes.
 
 
 ## Surprises & Discoveries
+
+- 2026-12-02 (EP-73): Choosing the penalty at the lowest cross-fitted loss left a noise question with a weight near 0.9 on EP-73's planted fixture, so the returned program asked it. EP-72's `fitField` now uses the one-standard-error rule; ADR-19 records it. EP-74's search relies on `sideWeights` being exactly zero for useless questions, which this rule makes the usual outcome.
+- 2026-12-02 (EP-73): The shikumi-tools loopback timeouts recurred under a second child (FRIC-4 under EP-71, FRIC-5 under EP-73): the same 1000 ms fixture timeout fails `cabal test all` on a loaded machine with no change to that package. Recurrence makes it a candidate for promotion at the initiative's friction triage.
+- 2026-12-02 (EP-73): `Shikumi.Optimize.SideQuestions.Engine` exports, besides the planned interface, `EngineOptions`/`defaultEngineOptions`, `checkQuestions`, `seededShuffle`, `stoppedReport` and `engine*` accessors, and the replay module gained `runResponsesWith`. EP-74 should use `seededShuffle` for its splits and `stoppedReport` when the engine cannot be built.
 
 - 2026-12-01: TypeSafe's OpenAPI 0.2.0 document (vendored in `mori://shinzui/typesafe-hs` at project-relative path `spec/openapi.json`; artifact-level URI pending) declares no maximum number of questions per request; its only size limits are 255 labels per choice and 10 levels per score. Baikai's `Baikai.Judgment` enforces the same two and nothing else. The side question cap is therefore Shikumi's own choice (10 for one output, 15 for several, following the reference), not a provider constraint.
 - 2026-12-01: The reference fits with scikit-learn's `liblinear` solver, which penalizes the intercept along with the weights. Shikumi has no numeric dependency, and EP-72 writes its own solvers with an unpenalized intercept. Fitted weights will differ from the reference's; the behavioural contract (sparsity, held-out improvement, zero weight for noise) is what the acceptance tests check.

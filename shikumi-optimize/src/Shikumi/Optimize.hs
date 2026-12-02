@@ -30,6 +30,7 @@ module Shikumi.Optimize
     module Shikumi.Optimize.KNN,
     module Shikumi.Optimize.RandomSearch,
     module Shikumi.Optimize.ReAnchor,
+    module Shikumi.Optimize.SideQuestions,
     module Shikumi.Optimize.Ensemble,
   )
 where
@@ -57,6 +58,7 @@ import Shikumi.Optimize.RandomSearch
 import Shikumi.Optimize.ReAnchor
 import Shikumi.Optimize.Report (CandidateStatus (Unscored), OptimizationReport (..), RunStatus (BudgetStopped))
 import Shikumi.Optimize.Search
+import Shikumi.Optimize.SideQuestions
 import Shikumi.Optimize.Structure
 import Shikumi.Optimize.Types
 import Shikumi.Program (Program)
