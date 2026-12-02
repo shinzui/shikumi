@@ -17,6 +17,7 @@ import Effectful.Error.Static (runErrorNoCallStack)
 import Shikumi.Error (ShikumiError (..), isTransient)
 import Shikumi.LLM (LLM (..), complete, stream)
 import Shikumi.LLM.Defaults
+import Shikumi.Routing (routeLLM, runRouting, withModel)
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit
 
@@ -27,7 +28,28 @@ tests :: TestTree
 tests =
   testGroup
     "Request defaults"
-    [ testCase "judgment-only calls fill evidence alone and keep explicit controls" $ do
+    [ testCase "a pinned model's requests get that model's defaults" $ do
+        ref <- newIORef []
+        let judgmentModel = emptyModel & #outputKind .~ JudgmentOutput
+        result <-
+          runEff
+            . runErrorNoCallStack @ShikumiError
+            . runRouting judgmentModel
+            . interpret
+              ( \_ -> \case
+                  Complete m _ o -> liftIO (modifyIORef' ref (++ [(m, o)])) >> pure emptyResponse
+                  Stream {} -> pure []
+              )
+            . withRequestDefaults defaults
+            . routeLLM
+            $ withModel emptyModel (complete judgmentModel emptyContext emptyOptions)
+        fmap (const ()) result @?= Right ()
+        captured <- readIORef ref
+        map ((^. #outputKind) . fst) captured @?= [emptyModel ^. #outputKind]
+        map ((^. #speed) . snd) captured @?= [Just SpeedFast]
+        map ((^. #thinking) . snd) captured @?= [Just ThinkingHigh]
+        map (Map.keys . (^. #metadata) . snd) captured @?= [[]],
+      testCase "judgment-only calls fill evidence alone and keep explicit controls" $ do
         ref <- newIORef []
         result <- runEff
           . runErrorNoCallStack @ShikumiError

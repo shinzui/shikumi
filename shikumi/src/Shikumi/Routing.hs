@@ -44,13 +44,16 @@ module Shikumi.Routing
 
     -- * The router
     routeLLM,
+
+    -- * Pinning a model for a scope
+    withModel,
   )
 where
 
 import Baikai (Context, JsonSchemaFormat (strict), Message (..), Model, Options, ResponseFormat (..), assistant, jsonSchemaFormat, userData)
 import Control.Applicative ((<|>))
-import Control.Lens ((&), (.~), (^.))
-import Data.Aeson (FromJSON, Result (..), Value, fromJSON)
+import Control.Lens ((%~), (&), (.~), (^.))
+import Data.Aeson (FromJSON, Result (..), Value (..), fromJSON)
 import Data.Generics.Labels ()
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
@@ -102,8 +105,16 @@ runRouting m = interpret (\_ CurrentModel -> pure m)
 -- one for native-capable models) and stripped. The two operations are rewritten
 -- identically through the single 'translateForWire', so a streamed call gets the
 -- same real model id and wire options a blocking call does.
+--
+-- A request already realized by 'withModel' carries a private mark; the router
+-- removes the mark and dispatches it with the model and options it carries,
+-- untranslated. Unmarked requests are routed exactly as described above.
 routeLLM :: (Routing :> es, LLM :> es, Error ShikumiError :> es) => Eff es a -> Eff es a
 routeLLM = interpose $ \_ -> \case
+  Complete pinnedModel ctx opts
+    | isPinned opts -> complete pinnedModel ctx (unpin opts)
+  Stream pinnedModel ctx opts
+    | isPinned opts -> stream pinnedModel ctx (unpin opts)
   Complete _placeholder ctx opts -> do
     m <- currentModel
     (ctx', opts') <- either throwError pure (translateForWire m ctx opts)
@@ -114,6 +125,54 @@ routeLLM = interpose $ \_ -> \case
     (ctx', opts') <- either throwError pure (translateForWire m ctx opts)
     either throwError pure (validateRequestContinuation m ctx' opts')
     stream m ctx' opts'
+
+-- | Route the requests made inside the action to the given model instead of the
+-- ambient one. Each request is realized for that model exactly as 'routeLLM'
+-- would ('translateForWire', then the continuation check), marked as pinned, and
+-- re-sent with that model; the ambient router passes a marked request through
+-- untranslated, so request defaults and capability selection beneath it follow
+-- the pinned model. The scope is lexical: requests made after the action are
+-- routed as before. When scopes nest, the innermost wins, because an outer scope
+-- passes an already-marked request through unchanged.
+--
+-- Install it inside 'routeLLM', around the part of the program that should use
+-- the other model:
+--
+-- @
+-- runRouting judgmentModel . runLLM . routeLLM $ do
+--   decision <- runProgram student input              -- judgment model
+--   withModel reflectionModel (runProgram judge input) -- reflection model
+-- @
+withModel :: (LLM :> es, Error ShikumiError :> es) => Model -> Eff es a -> Eff es a
+withModel m = interpose $ \_ -> \case
+  Complete carried ctx opts
+    | isPinned opts -> complete carried ctx opts
+    | otherwise -> do
+        (ctx', opts') <- realize ctx opts
+        complete m ctx' (pin opts')
+  Stream carried ctx opts
+    | isPinned opts -> stream carried ctx opts
+    | otherwise -> do
+        (ctx', opts') <- realize ctx opts
+        stream m ctx' (pin opts')
+  where
+    realize ctx opts = do
+      (ctx', opts') <- either throwError pure (translateForWire m ctx opts)
+      either throwError pure (validateRequestContinuation m ctx' opts')
+      pure (ctx', opts')
+
+-- | The private mark 'withModel' puts on a request it has already realized.
+metaPinnedKey :: Text
+metaPinnedKey = "shikumi.route.pinned"
+
+isPinned :: Options -> Bool
+isPinned opts = Map.member metaPinnedKey (opts ^. #metadata)
+
+pin :: Options -> Options
+pin opts = opts & #metadata %~ Map.insert metaPinnedKey (Bool True)
+
+unpin :: Options -> Options
+unpin opts = opts & #metadata %~ Map.delete metaPinnedKey
 
 -- | Realize the private request-metadata channel against the real model. For a
 -- native-capable model: attach the native @responseFormat@ from the stamped
@@ -134,7 +193,7 @@ translateForWire m ctx opts =
         foldr
           Map.delete
           md
-          [metaResponseSchemaKey, metaTemperatureKey, metaNativePromptKey, metaNativeDemosKey, metaDecisionStateKey, metaDecisionSchemaKey, metaDecisionEvidenceKey]
+          [metaResponseSchemaKey, metaTemperatureKey, metaNativePromptKey, metaNativeDemosKey, metaDecisionStateKey, metaDecisionSchemaKey, metaDecisionEvidenceKey, metaPinnedKey]
       isNative = capabilityFor m /= PromptFallback
       withSchema o
         | isNative,

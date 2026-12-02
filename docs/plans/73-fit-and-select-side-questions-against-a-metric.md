@@ -151,7 +151,7 @@ data ListEvaluation = ListEvaluation
   , candidates :: ![CandidateId]
   }
 data ExampleRow = ExampleRow {item :: !Value, fields :: ![FieldRow], sideAnswers :: ![(Text, Double)], score :: !Double}
-data FieldRow = FieldRow {field :: !Text, correctAnswer :: !Value, readerAnswer :: !Value, finalAnswer :: !Value}
+data FieldRow = FieldRow {outputField :: !Text, correctAnswer :: !Value, readerAnswer :: !Value, finalAnswer :: !Value}
 ```
 
 `item` is the node's `inputs` object. `correctAnswer` is the best answer by the table (a boolean, a label, or a level number). `readerAnswer` and `finalAnswer` are the model's own answer and the combined answer in a compact form: for a Noul the yes-probability rounded to three decimals; for a Choice an object of label probabilities rounded to three decimals; for a Score the expected level rounded to two decimals. These rows exist for the reflection model in plan 74; this plan only tests that they are filled correctly.

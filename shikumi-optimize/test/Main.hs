@@ -24,6 +24,7 @@ import ReAnchorSpec qualified
 import SearchSpec qualified
 import SeedingSpec qualified
 import SideFitSpec qualified
+import SideProposeSpec qualified
 import SideQuestionsSpec qualified
 import SideRegressionSpec qualified
 import StructureSpec qualified
@@ -37,6 +38,7 @@ main =
       [ StructureSpec.tests,
         SideRegressionSpec.tests,
         SideFitSpec.tests,
+        SideProposeSpec.tests,
         SideQuestionsSpec.tests,
         OptimizeSpec.tests,
         LabeledFewShotSpec.tests,

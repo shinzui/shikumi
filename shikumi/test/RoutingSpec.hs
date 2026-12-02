@@ -42,7 +42,7 @@ import Data.Vector qualified as V
 import Effectful (Eff, IOE, liftIO, runEff, type (:>))
 import Effectful.Concurrent (runConcurrent)
 import Effectful.Dispatch.Dynamic (interpret)
-import Effectful.Error.Static (runErrorNoCallStack)
+import Effectful.Error.Static (Error, runErrorNoCallStack)
 import ProgramFixtures (Outline, Topic (..), outlineResponse, topicToOutline)
 import Shikumi.Adapter (metaNativeDemosKey, metaNativePromptKey, metaResponseSchemaKey, metaTemperatureKey)
 import Shikumi.Combinator (majorityVote, majorityVoteBy)
@@ -59,7 +59,7 @@ import Shikumi.Program
     runProgram,
     runProgramConc,
   )
-import Shikumi.Routing (routeLLM, runRouting)
+import Shikumi.Routing (Routing, routeLLM, runRouting, withModel)
 import Shikumi.Schema (deriveSchema)
 import Shikumi.Stream (streamProgram)
 import Test.Tasty (TestTree, testGroup)
@@ -79,7 +79,9 @@ tests =
       spreadSetsDistinctTemps,
       majorityVoteBySetsDistinctTemps,
       fixedSetsExactTemps,
-      concurrentAgreesOnTemps
+      concurrentAgreesOnTemps,
+      pinnedScopeUsesPinnedModel,
+      nestedPinUsesInnerModel
     ]
 
 -- ---------------------------------------------------------------------------
@@ -339,3 +341,52 @@ concurrentAgreesOnTemps =
 -- | Round to three decimal places to compare 'TempSpread' floating-point output.
 round3 :: Double -> Double
 round3 d = fromIntegral (round (d * 1000) :: Integer) / 1000
+
+-- ---------------------------------------------------------------------------
+-- Scoped model pinning (withModel)
+-- ---------------------------------------------------------------------------
+
+-- | Run an action under @runRouting ambient . routeLLM@ over a capturing stub.
+captureScoped :: Model -> Eff '[LLM, Routing, Error ShikumiError, IOE] a -> IO [(Model, Context, Options)]
+captureScoped ambient action = do
+  ref <- newIORef []
+  res <-
+    runEff
+      . runErrorNoCallStack @ShikumiError
+      . runRouting ambient
+      . runCapturingLLM ref outlineResponse
+      . routeLLM
+      $ action
+  assertBool "scoped program decodes without error" (isRight res)
+  readIORef ref
+
+noRoutingKeys :: Options -> Bool
+noRoutingKeys o = null [k | k <- Map.keys (o ^. #metadata), "shikumi.route" `T.isPrefixOf` k || k `elem` [metaResponseSchemaKey, metaNativePromptKey, metaNativeDemosKey, metaTemperatureKey]]
+
+pinnedScopeUsesPinnedModel :: TestTree
+pinnedScopeUsesPinnedModel =
+  testCase "a withModel scope reaches the wire with the pinned model, realized for it" $ do
+    captured <-
+      captureScoped emptyModel $ do
+        _ <- runProgram (predict topicToOutline) (Topic "before")
+        _ <- withModel openai_gpt_4o_mini (runProgram (predict topicToOutline) (Topic "pinned"))
+        runProgram (predict topicToOutline) (Topic "after")
+    map (\(m, _, _) -> m ^. #modelId) captured @?= [emptyModel ^. #modelId, openai_gpt_4o_mini ^. #modelId, emptyModel ^. #modelId]
+    case captured of
+      [(_, _, before), (_, _, pinned), (_, _, after)] -> do
+        before ^. #responseFormat @?= Nothing
+        pinned ^. #responseFormat
+          @?= Just (JsonSchema ((jsonSchemaFormat "output" (deriveSchema @Outline)) {strict = True}))
+        after ^. #responseFormat @?= Nothing
+        assertBool "no private routing keys reach the wire" (all noRoutingKeys [before, pinned, after])
+      other -> assertBool ("expected three requests, got " <> show (length other)) False
+
+nestedPinUsesInnerModel :: TestTree
+nestedPinUsesInnerModel =
+  testCase "nested withModel scopes use the innermost model" $ do
+    captured <-
+      captureScoped emptyModel $
+        withModel emptyModel $
+          withModel openai_gpt_4o_mini (runProgram (predict topicToOutline) (Topic "nested"))
+    map (\(m, _, _) -> m ^. #modelId) captured @?= [openai_gpt_4o_mini ^. #modelId]
+    assertBool "no private routing keys reach the wire" (all (\(_, _, o) -> noRoutingKeys o) captured)

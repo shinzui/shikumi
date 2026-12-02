@@ -17,6 +17,11 @@ provenance:
       at: 2026-12-02T01:54:24Z
       mode: "update"
       note: "add a capability record for scoped model pinning (withModel)"
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-02T06:26:27Z
+      mode: "implement"
+      note: "EP-74 implementation started"
 ---
 
 # Propose and search side question lists by reflection
@@ -44,7 +49,7 @@ The behaviour is visible in an offline example, `cabal run jitsurei-side-questio
 
 ## Progress
 
-- [ ] Milestone 1: a scope can pin its model with `withModel`; the proposer program, the cleaning of proposed questions, and the rendering of the reflection inputs exist and are tested without any optimizer.
+- [x] Milestone 1: a scope can pin its model with `withModel`; the proposer program, the cleaning of proposed questions, and the rendering of the reflection inputs exist and are tested without any optimizer. (2026-12-02: `withModel` is in `Shikumi.Routing`; the two new routing cases and the pinned request-defaults case pass beside all existing routing and request-default tests; `cabal test shikumi-optimize -p SidePropose` passes four cases.)
 - [ ] Milestone 2: `sideQuestionsWith` searches across proposals and returns the best list through the engine's selection; the scripted-reflection tests pass, including a run where the student and the reflection model are different models.
 - [ ] Milestone 3: the user guide, the two capability records (scoped model pinning and side-question optimization), the runnable example and the ADRs are complete, and the cross-plan acceptance gate passes.
 
@@ -76,6 +81,14 @@ The behaviour is visible in an offline example, `cabal run jitsurei-side-questio
   Rationale: The text comes from a model and becomes JSON property names and instructions in a provider request.
   Date: 2026-12-01
 
+- Decision: The field of `FieldRow` that names the output is `outputField`, not `field`.
+  Rationale: A `field` record field clashes with `Shikumi.Schema.field`, which every caller that builds typed values imports; the first test module to import both failed to compile. Plan 73's interface text was updated in the same change.
+  Date: 2026-12-02
+
+- Decision: `prettyJSON` in the proposer module renders the reflection inputs with two-space indentation; keys appear in `KeyMap` order (alphabetical), not insertion order.
+  Rationale: No pretty-printing package is a dependency, and the plan forbids new ones. A dozen lines suffice.
+  Date: 2026-12-02
+
 - Decision: Metric feedback text is not passed to the reflection model in this version.
   Rationale: `Shikumi.Eval.Metric` returns only a score. Supporting text would need the engine to expose typed outputs to this layer. The reflection model already sees each example's correct answer, the model's answer, the combined answer and the score.
   Date: 2026-12-01
@@ -103,7 +116,7 @@ engineTaskState :: Engine es i o -> Value
 data EvaluationSet i o = FitRows ![Int] | HeldOut !(Dataset i o)
 ```
 
-`newEngine` takes the *fit set* (the training examples combiners are fitted on) and returns `Nothing` if the session's budget ran out. `evaluateList` asks the decision model a list of side questions, fits a weighted formula (a *combiner*) per decision output, and scores either some rows of the fit set (with combiners fitted without each row's group, so the scores are honest) or a held-out dataset. Its result has `scores` (one per example), `sideWeights` (one per question, the largest absolute weight any output gives it; exactly zero means the question did not help) and `rows`, one `ExampleRow { item, fields, sideAnswers, score }` per example, where `item` is the node's input as a JSON object and each `FieldRow { field, correctAnswer, readerAnswer, finalAnswer }` gives the best answer by the metric, the model's own answer and the combined answer. All requests are replayed from a run-local store, so evaluating a list twice costs nothing. `selectAndBuild` compares, on held-out *check* examples, the student, a recalibrated student and the combiner per output, and returns the program and a `SideQuestionsReport`, whose fields `acceptedLists`, `searchScores` and `proposerCalls` are reserved for this plan. `engineTaskState` is a JSON object with the keys `instructions` and `input_fields` taken from the decision node's request. The public module `Shikumi.Optimize.SideQuestions` has `SideQuestionsConfig` with the fields `checkSet`, `validation`, `checkFraction`, `maxQuestions`, `maxProposals`, `reflectionBatch`, `penalty`, `classWeight`, `foldCount` and `datasetMetric`.
+`newEngine` takes the *fit set* (the training examples combiners are fitted on) and returns `Nothing` if the session's budget ran out. `evaluateList` asks the decision model a list of side questions, fits a weighted formula (a *combiner*) per decision output, and scores either some rows of the fit set (with combiners fitted without each row's group, so the scores are honest) or a held-out dataset. Its result has `scores` (one per example), `sideWeights` (one per question, the largest absolute weight any output gives it; exactly zero means the question did not help) and `rows`, one `ExampleRow { item, fields, sideAnswers, score }` per example, where `item` is the node's input as a JSON object and each `FieldRow { outputField, correctAnswer, readerAnswer, finalAnswer }` gives the best answer by the metric, the model's own answer and the combined answer. All requests are replayed from a run-local store, so evaluating a list twice costs nothing. `selectAndBuild` compares, on held-out *check* examples, the student, a recalibrated student and the combiner per output, and returns the program and a `SideQuestionsReport`, whose fields `acceptedLists`, `searchScores` and `proposerCalls` are reserved for this plan. `engineTaskState` is a JSON object with the keys `instructions` and `input_fields` taken from the decision node's request. The public module `Shikumi.Optimize.SideQuestions` has `SideQuestionsConfig` with the fields `checkSet`, `validation`, `checkFraction`, `maxQuestions`, `maxProposals`, `reflectionBatch`, `penalty`, `classWeight`, `foldCount` and `datasetMetric`.
 
 Sessions and budgets. Optimizers run inside a `SearchSession` (`shikumi-optimize/src/Shikumi/Optimize/Execution.hs`). Every model request made inside `runSearchSession`, including a proposer's, is admitted against `operationLimit`; `sessionStopped` reports whether the budget has been exhausted. The session's `deterministicSeed` (in `sessionLimits`) seeds every shuffle. `tryShikumi` in `shikumi-eval/src/Shikumi/Eval/Evaluate.hs` catches a typed `ShikumiError`.
 

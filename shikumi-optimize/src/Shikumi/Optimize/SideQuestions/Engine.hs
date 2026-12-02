@@ -122,7 +122,7 @@ data ExampleRow = ExampleRow
 -- held-out example, which has no table. @readerAnswer@ and @finalAnswer@ are
 -- the model's own and the combined answer in a compact form: the
 -- yes-probability, the label probabilities, or the expected level.
-data FieldRow = FieldRow {field :: !Text, correctAnswer :: !Value, readerAnswer :: !Value, finalAnswer :: !Value}
+data FieldRow = FieldRow {outputField :: !Text, correctAnswer :: !Value, readerAnswer :: !Value, finalAnswer :: !Value}
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON)
 
