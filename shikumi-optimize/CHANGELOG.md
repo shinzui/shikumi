@@ -14,6 +14,14 @@
   sparse combiner fitting (lasso, L1 logistic and multinomial regressions), cross-fitting
   with the one-standard-error penalty rule, score knots, and recalibration without side
   questions.
+- Add `findSideQuestionsWith` and `findSideQuestions`: a reflection search that asks
+  `sideQuestionProposer` (optionally pinned to its own model with `reflectionModel`)
+  for side-question lists from the examples the program gets wrong, measures each on
+  search examples and selects the best through the same engine. The report gains
+  `acceptedLists`, `searchScores` and `proposerCalls`.
+- Add `Shikumi.Optimize.SideQuestions.Propose`, the proposer program and its
+  records, and `Shikumi.Optimize.SideQuestions.Config`, which holds
+  `SideQuestionsConfig` (re-exported from `Shikumi.Optimize.SideQuestions`).
 - Add `replayStoreSize` and `runResponsesWith` to `Shikumi.Optimize.ReAnchor.Replay`.
 
 ## 0.4.0.0 — 2026-11-23

@@ -216,6 +216,32 @@ This is what makes
 [`MajorityVote`'s `TempSchedule`](./programs-and-combinators.md#majority-vote-self-consistency)
 live and native structured output actually enforced on the wire.
 
+### Pinning a model for part of a run
+
+`runRouting` gives a whole run one ambient model. To send part of a run to a
+different model, for example a generative judge or reflection model beside a
+judgment-only student, wrap that part in `withModel`:
+
+```haskell
+withModel :: (LLM :> es, Error ShikumiError :> es) => Model -> Eff es a -> Eff es a
+
+runRouting judgmentModel . runLLMResilient cfg . routeLLM $ do
+  decision <- runProgram student input                -- the ambient judgment model
+  critique <- withModel openai_gpt_4o_mini (runProgram judge input)
+  pure (decision, critique)
+```
+
+Install it inside `routeLLM`, around the code that should use the other model.
+The scope is lexical: it covers the requests made inside the wrapped action and
+nothing after it. Each request in the scope is realized once for the pinned model,
+exactly as `routeLLM` would realize it for the ambient one (wire options, native
+schema, the continuation check), marked, and passed through the ambient router
+untranslated, so request defaults and capability selection beneath the router
+follow the pinned model. When scopes nest, the innermost wins. `withModel` chooses
+a model only: provider configuration and credentials still come from the installed
+interpreter, and retries, rate limits and budgets apply to pinned requests like
+any others.
+
 ---
 
 ## Effects as a capability ledger

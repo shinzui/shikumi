@@ -761,3 +761,18 @@ Calibration targets rich decision fields, including ordinary `predict` leaves,
 and works with judgment-only, native JSON and marker evidence. Native booleans and
 enums are not automatically promoted by this optimizer. Persist the resulting
 compiled parameter state using the usual compiler serialization functions.
+
+## Finding side questions
+
+`Shikumi.Optimize.SideQuestions` adds two optimizers for decision programs.
+`findSideQuestionsWith` asks a reflection model, optionally pinned to its own
+model with `Shikumi.Routing.withModel`, to propose yes/no *side questions* the
+decision model answers in the same request, fits a sparse combiner per decision
+output from metric scores, and chooses per output on held-out examples between
+the student, a recalibrated student and the combined answer.
+`fitSideQuestionsWith` does the same for a fixed list, for example one found on
+another model. Both run inside the shared search session with run-local replay,
+so repeated requests consume candidate slots but no operations, and both return
+a `SideQuestionsReport`. See
+[decisions and calibration](decisions-and-calibration.md#find-side-questions-with-an-optimizer)
+for the configuration, the report and sizing.

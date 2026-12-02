@@ -5,7 +5,7 @@ description: Store yes/no side questions and per-field combiners in a decision n
 docId: ADR-19
 status: Accepted
 date: 2026-12-01
-timestamp: 2026-12-02T09:00:00Z
+timestamp: 2026-12-02T12:00:00Z
 generated:
   by: agent:anthropic/claude-opus-5-5
   at: 2026-12-01T23:59:00Z
@@ -93,6 +93,24 @@ weights cleared, because those fits target the best answer directly; a score
 keeps its cuts, which the combiner's knots map onto. Questions no chosen
 combiner weights above `1e-6` are dropped, and the program is measured again
 when any were.
+
+The reflection search (`findSideQuestionsWith`) splits the examples into a fit
+set, search examples and check examples with shuffles seeded by the session's
+`deterministicSeed`. Each proposal's parent is the list with the highest mean
+search score so far, the earliest on ties. Every cleaned, non-empty list that
+differs from those already measured is evaluated on the search examples; a list
+is never rejected for scoring below its parent. The list with the best mean
+search score, then the fewest questions, then the earliest, goes through the
+fixed-list selection, so the check examples are used once. Reflection calls may
+go to their own model through `withModel`
+([ADR-20](0020-pin-a-model-for-a-scope-beneath-ambient-routing.md)).
+
+Proposed questions are untrusted input. Names are rewritten to the side-question
+grammar and deduplicated, names equal to an output field are removed, text is
+bounded, and at most the configured number of questions is kept, all before any
+question is asked. A reply that fails to decode is counted as a proposer call and
+skipped. The reflection model sees only training rows and the metric's score, not
+check examples.
 
 ## Consequences
 

@@ -2,6 +2,18 @@
 
 ## 2026-12-02
 
+* **Update**: FRIC-6 promoted: The same loopback timeout failed cabal test all under EP-71, EP-73 and EP-74; promoted to IR-7.
+
+
+* **Update**: FRIC-5 promoted: The same loopback timeout failed cabal test all under EP-71, EP-73 and EP-74; promoted to IR-7.
+
+
+* **Update**: FRIC-4 promoted: The same loopback timeout failed cabal test all under EP-71, EP-73 and EP-74; promoted to IR-7.
+
+
+* **Addition**: FRIC-6 records slowdown environment friction with mori://shinzui/shikumi: System One loopback tests time out under parallel load (third time)
+
+
 * **Addition**: FRIC-5 records slowdown environment friction with mori://shinzui/shikumi: System One loopback tests time out under parallel load (again)
 
 * **Addition**: FRIC-4 records slowdown environment friction with mori://shinzui/shikumi: System One loopback tests time out under parallel load

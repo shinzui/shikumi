@@ -5,7 +5,7 @@ description: Separate shared operation admission and candidate lifecycle from se
 docId: ADR-5
 status: Accepted
 date: 2026-09-07
-timestamp: 2026-12-02T09:00:00Z
+timestamp: 2026-12-02T12:00:00Z
 generated:
   by: process:codex
   at: 2026-09-07T04:01:05Z
@@ -91,7 +91,12 @@ baseline pass when the count of decision replies does. The program it returns is
 measured on held-out check examples before return, and that measuring pass is
 the one pinned with `setSelectedCandidate`. When the budget stops a pass, the
 run returns the best already-measured choice without side questions, or the
-student, rather than failing.
+student, rather than failing. Its reflection search
+(`findSideQuestionsWith`) runs in the same session: reflection calls are
+admitted operations like any other, a proposed list is measured on search
+examples and never rejected solely for scoring below its parent, and the
+reflection model sees only training rows; the search rule is recorded in
+[ADR-19](0019-ask-side-questions-in-the-decision-request-and-combine-locally.md).
 
 ## Consequences
 

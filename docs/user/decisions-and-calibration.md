@@ -292,6 +292,118 @@ JSON without settings decodes with an empty map. See
 [evaluation and optimization](evaluation-and-optimization.md#calibrating-decision-settings)
 for the report and budget APIs.
 
+## Find side questions with an optimizer
+
+Side questions help when the model *ranks* inputs poorly: its probability for the
+decision barely separates the right answers from the wrong ones, but other things
+it can judge about the input do. When the model ranks inputs well and only the
+cut-off is wrong, recalibration alone is enough, and ReAnchor (or the
+`ReanchorOnly` option below) is the cheaper fix.
+
+`findSideQuestionsWith` invents the questions. It runs the student, shows a
+*reflection model* the examples the student gets wrong, asks it for yes/no
+questions whose answers would reveal the right answer, measures how much each
+list helps, shows the reflection model the result and asks again. The reflection
+model is an ordinary generative model and may differ from the student's: pin it
+with `withModel` through `reflectionModel`. This is the call in the runnable
+example `cabal run jitsurei-side-questions`, where the ambient model is a
+judgment-only model:
+
+```haskell
+import Baikai.Models.Generated (openai_gpt_4o_mini)
+import Shikumi.Optimize.Execution
+import Shikumi.Optimize.SideQuestions
+
+let config = defaultSideQuestionsConfig {maxProposals = 2, reflectionModel = Just openai_gpt_4o_mini}
+    limits = RunLimits {operationLimit = 3000, candidateLimit = 500, evaluationConcurrency = 1, deterministicSeed = 11}
+outcome <-
+  runSearchSession defaultRunConfig {runLimits = limits} $ \session ->
+    findSideQuestionsWith config sideQuestionProposer session train metric student
+```
+
+`outcome` is `Right (CompiledProgram compiled, report)` on success. The returned
+program is the student with the selected questions, combiners and settings in its
+decision node's `Params`. When nothing helps on held-out examples it is the student,
+recalibrated or unchanged.
+
+How it works. The training examples are split, with shuffles seeded by
+`deterministicSeed`, into a *fit set* (combiners are fitted on it), *search
+examples* (lists are compared on them) and *check examples* (the final choice is
+made on them). For every list it asks the questions on the fit set, scores every
+possible answer of each decision output with your metric, and fits a sparse
+combiner per output; questions that do not help get a weight of exactly zero.
+Finally, per output and on the check examples, it chooses between the student's
+own answer (`StudentAnswer`), a recalibrated answer with no side questions
+(`ReanchorOnly`) and the combined answer (`WithSideQuestions`); a change must
+raise the check score, so ties keep the simpler option. Questions no chosen
+combiner uses are dropped, and the program is measured again before it is
+returned.
+
+`SideQuestionsConfig` fields and defaults:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `checkSet` | `Nothing` | Held-out examples for the final choice. When given, all validation examples are search examples. |
+| `validation` | `Nothing` | Validation examples. When absent, a third of the training examples are used and the rest are the fit set. |
+| `checkFraction` | `0.5` | The share of validation examples held out as check examples when `checkSet` is absent. If it rounds to zero, the validation examples serve as both, and the report's metric name says so. |
+| `maxQuestions` | `Nothing` | The cap on a list: 10 for one decision output, 15 for several. |
+| `maxProposals` | `3` | Reflection calls to make. |
+| `reflectionBatch` | `60` | Fit examples shown to the reflection model per call. |
+| `penalty` | `Nothing` | The logistic `C` (inverse penalty). `Nothing` chooses it per output by cross-fitting, taking the strongest penalty within one standard error of the best. |
+| `classWeight` | `UniformClasses` | `BalancedClasses` weights rows so every answer class counts equally. |
+| `foldCount` | `5` | Folds for cross-fitting. |
+| `datasetMetric` | `Nothing` | A metric over `(expected, predicted)` pairs, such as F1, used instead of the mean of `metric` in the comparisons on check examples. |
+| `reflectionModel` | `Nothing` | The model reflection calls go to; `Nothing` means the ambient model, which must then be a generative model. |
+
+The `SideQuestionsReport`:
+
+| Field | Meaning |
+|---|---|
+| `chosen` | Per decision output, the option chosen. |
+| `check` | Scores on the check examples: `checkExamples`, `studentScore`, `reanchorOnlyScore` and `sideQuestionsScore` (every output given that option where it is available; `Nothing` when no output has it), `selectedScore` (the returned program's own score) and `metricName`. |
+| `questions` | What the returned program asks. |
+| `weights` | Per output that uses side questions, its side weights in the order of `questions`. |
+| `reanchored` | Per recalibrated output, its new setting. |
+| `penalties` | Per fitted output, the penalty chosen. |
+| `decisionCalls` | Distinct decision requests sent. |
+| `stoppedEarly` | The budget ran out; the result is the best measured so far, or the student. |
+| `acceptedLists` | Lists measured beyond the empty one. |
+| `searchScores` | Each list's mean search score, in creation order, the empty list first. |
+| `proposerCalls` | Reflection calls made, including failed ones. |
+
+Sizing the session. Each pass over a set of examples is a candidate slot, and only
+new requests consume operations: every repeated request is replayed from a
+run-local store. Expect about `1 + A + (k + 2) + 4F + 4` slots before any
+proposal, where `A` is the number of possible answers across the decision outputs,
+`k` the fold count and `F` the number of decision outputs, plus about `k + 2` per
+proposal; a `candidateLimit` of 500 is ample. Operations: about
+`fit + search + check` for the student, `fit + search + check` for each list
+measured, one per reflection call, and one more pass over the check examples when
+questions are dropped. When either limit runs out, the run stops searching and
+returns the best program already measured on the check examples, or the student,
+with `stoppedEarly` set; it does not fail.
+
+Reuse a found list on another model with `fitSideQuestionsWith`, which skips the
+reflection and fits and selects a fixed list:
+
+```haskell
+(compiled, report) <- fitSideQuestionsWith defaultSideQuestionsConfig foundQuestions session train metric student
+```
+
+`fitSideQuestions` and `findSideQuestions` wrap the two as `ConfiguredOptimizer`s
+for `optimizeWith`. The returned program saves and loads like any compiled
+program (`encodeCompiled`, `decodeCompiledOnto`): questions and combiners are part
+of `Params`.
+
+Limits: the program must have exactly one node with probability-backed decision
+outputs, every output of that node must be such a field, and the node must run
+once per example (not under `MajorityVote`, `Map` or similar); other programs are
+refused with `ValidationFailure`. Side questions are yes/no only; side answers
+never appear in the typed output; your metric's score is the only feedback the
+reflection model sees. Proposed questions are untrusted text: names are rewritten
+to the side-question grammar, text is bounded, and duplicates and reserved names
+are removed before any question is asked.
+
 ## Cache, replay, and current limits
 
 Decision probabilities are response content and can be cached or replayed. This

@@ -51,12 +51,14 @@ The behaviour is visible in an offline example, `cabal run jitsurei-side-questio
 
 - [x] Milestone 1: a scope can pin its model with `withModel`; the proposer program, the cleaning of proposed questions, and the rendering of the reflection inputs exist and are tested without any optimizer. (2026-12-02: `withModel` is in `Shikumi.Routing`; the two new routing cases and the pinned request-defaults case pass beside all existing routing and request-default tests; `cabal test shikumi-optimize -p SidePropose` passes four cases.)
 - [x] Milestone 2: `findSideQuestionsWith` (named `sideQuestionsWith` in the original plan; see the Decision Log) searches across proposals and returns the best list through the engine's selection; the scripted-reflection tests pass, including a run where the student and the reflection model are different models. (2026-12-02: `cabal test shikumi-optimize -p SideQuestionsSearch` passes five cases; the full optimize suite passes 187.)
-- [ ] Milestone 3: the user guide, the two capability records (scoped model pinning and side-question optimization), the runnable example and the ADRs are complete, and the cross-plan acceptance gate passes.
+- [x] Milestone 3: the user guide, the two capability records (scoped model pinning and side-question optimization), the runnable example and the ADRs are complete, and the cross-plan acceptance gate passes. (2026-12-02: `cabal run jitsurei-side-questions` prints held-out accuracy 0.46 for the student and 0.88 for the compiled program; CAP-48 and CAP-49, ADR-20, and the ADR-19 and ADR-5 amendments are in; `cabal build all` succeeds; `cabal test all` passes every suite except `shikumi-tools`, whose 7 loopback timeouts under a load average of 37 are FRIC-6, and which passes 181 of 181 with `+RTS -N1`; `just check-adr`, `just check-haddock shikumi-optimize shikumi shikumi-testing` and the capability bundle validation pass.)
 
 
 ## Surprises & Discoveries
 
 - 2026-12-02: The test stub cannot tell reflection requests from decision requests "by the presence of the decision state", because the router strips the state before the interpreter sees a request. It recognises a reflection request by its response schema having a `factors` property, which only `ProposeOut` has.
+- 2026-12-02: The example's `student` and `urgent` clashed with `CheckScores`' `student` field and the fixture's `urgent` field. Every user of `Shikumi.Optimize.SideQuestions` who names a program `student`, as the guides do, would meet the same ambiguity, so `CheckScores`' fields were renamed (see the Decision Log).
+- 2026-12-02: `okf validate docs/capabilities --strict` fails before and after this plan because every one of the bundle's records lacks the profile-recommended `reviews` field; without `--strict` the bundle validates (49 concepts). The new records follow the bundle's existing shape.
 - 2026-12-02: Whether the second proposal's parent is the empty list or the first list depends on which scored higher on the search examples, so the test of the second reflection request's text checks for whichever parent the report's `searchScores` say was chosen.
 
 
@@ -102,6 +104,18 @@ The behaviour is visible in an offline example, `cabal run jitsurei-side-questio
   Rationale: Distinct seeds keep the three shuffles (fit/validation, search/check, batches) independent while remaining deterministic.
   Date: 2026-12-02
 
+- Decision: Rename `CheckScores`' fields to `checkExamples`, `studentScore`, `reanchorOnlyScore`, `sideQuestionsScore` and `selectedScore` (keeping `metricName`).
+  Rationale: The unprefixed names `student`, `examples`, `sideQuestions` and `selected` are exported from `Shikumi.Optimize` and collide with the names users give their programs and datasets and with `Params`' `sideQuestions`. The type is unreleased, so the rename breaks nobody; plans 73 and 74 were updated.
+  Date: 2026-12-02
+
+- Decision: The capability records give `since` as the next release of each package: `shikumi` 0.6.0.0 (CAP-48; `Params` gained fields, a breaking change) and `shikumi-optimize` 0.5.0.0 (CAP-49).
+  Rationale: The bundle records unreleased work as `shipped` with the version it will first appear in, as CAP-45 did for `shikumi-evidence` 0.1.0.0.
+  Date: 2026-12-02
+
+- Decision: The guide's `findSideQuestionsWith` code is the call the runnable example makes, with the same configuration and limits, so building the example checks it; the `withModel` snippet in the runtime guide is illustrative and its behaviour is checked by `RoutingSpec`.
+  Rationale: The plan asks for guide code to be compiled somewhere; duplicating it in a test would add nothing the example does not.
+  Date: 2026-12-02
+
 - Decision: Metric feedback text is not passed to the reflection model in this version.
   Rationale: `Shikumi.Eval.Metric` returns only a score. Supporting text would need the engine to expose typed outputs to this layer. The reflection model already sees each example's correct answer, the model's answer, the combined answer and the score.
   Date: 2026-12-01
@@ -109,7 +123,13 @@ The behaviour is visible in an offline example, `cabal run jitsurei-side-questio
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+2026-12-02. Complete. A decision program's side questions can now be invented, not only fitted: `findSideQuestionsWith` asks a reflection model, pinned to its own model with the new `Shikumi.Routing.withModel`, for lists of yes/no questions from the examples the student gets wrong, measures each on search examples and sends the best through the fit-and-select engine of plan 73. On the planted fixture the student's held-out urgency accuracy is 0.46 and the compiled program's 0.88, keeping only `mentions_outage` from two proposals that offered four questions, and the reflection requests reach the generative model while every decision request stays on the judgment-only one. The search adds no new budget rules: proposals are admitted operations, and a budget that ends mid-search returns a valid program.
+
+Compared with the plan: the entry points are `findSideQuestionsWith`/`findSideQuestions` and the configuration moved to its own module (name clashes and an import cycle); `CheckScores`' fields were renamed for the same reason. Nothing in the plan was dropped.
+
+Lessons. Name clashes with `Params`' and users' own names surfaced only when the example was written; exported record fields of report types are best given specific names from the start. The test stub recognises reflection requests by response schema, because the router strips the decision state before interpreters see it.
+
+Friction: FRIC-6 (the shikumi-tools loopback timeout failing `cabal test all` under load, the third occurrence after FRIC-4 and FRIC-5) was promoted with them to IR-7 (`docs/improvement-requests/make-loopback-fixtures-reliable-under-parallel-load.md`).
 
 
 ## Context and Orientation

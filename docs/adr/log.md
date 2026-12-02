@@ -2,6 +2,12 @@
 
 ## 2026-12-02
 
+* **Update**: ADR-19 records the side-question reflection search rule (best-mean parent, every new cleaned list measured on search examples, ties to fewer questions then the earliest) and the treatment of proposed text as untrusted input. ADR-5 points to it for the reflection search's place in the shared session.
+
+
+* **Added**: ADR-20 records scoped model pinning: `withModel` realizes a scope's requests once for the pinned model and marks them, `routeLLM` passes marked requests through, and unmarked requests are unchanged.
+
+
 * **Update**: ADR-19: record the one-standard-error penalty rule, the per-output selection rule, and the clearing of thresholds and weights under a combiner.
 
 

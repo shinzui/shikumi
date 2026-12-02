@@ -6,13 +6,18 @@ generated:
   by: "claude-code/claude-opus-5-5"
   at: "2026-12-02T05:44:31Z"
 frictionId: FRIC-4
-status: logged
+status: "promoted"
 impact: slowdown
 kind: environment
 origin: "mori://shinzui/shikumi"
 affects: "mori://shinzui/shikumi"
 plan: "docs/plans/71-ask-side-questions-and-combine-their-evidence-in-decision-programs.md"
 workaround: "cabal test shikumi-tools --test-options='-j1' passes all 181"
+promotedTo: "mori://shinzui/shikumi/okf/improvement-requests/concepts/IR-7"
+amended:
+  - by: "claude-code/claude-opus-5-5"
+    at: "2026-12-02T06:43:09Z"
+    change: "The same loopback timeout failed cabal test all under EP-71, EP-73 and EP-74; promoted to IR-7."
 ---
 # System One loopback tests time out under parallel load
 

@@ -1,5 +1,5 @@
 -- | Configuration shared by the side-question optimizers
--- ('Shikumi.Optimize.SideQuestions').
+-- ("Shikumi.Optimize.SideQuestions").
 module Shikumi.Optimize.SideQuestions.Config
   ( SideQuestionsConfig (..),
     defaultSideQuestionsConfig,
@@ -13,8 +13,8 @@ import Shikumi.Optimize.SideQuestions.Fit (ClassWeight (..))
 data SideQuestionsConfig i o = SideQuestionsConfig
   { -- | Held-out examples for the final comparison.
     checkSet :: !(Maybe (Dataset i o)),
-    -- | Validation examples. 'findSideQuestionsWith' splits them into search
-    -- and check examples; 'fitSideQuestionsWith' uses them as the check set when
+    -- | Validation examples. 'Shikumi.Optimize.SideQuestions.findSideQuestionsWith' splits them into search
+    -- and check examples; 'Shikumi.Optimize.SideQuestions.fitSideQuestionsWith' uses them as the check set when
     -- 'checkSet' is absent.
     validation :: !(Maybe (Dataset i o)),
     -- | Reflection search: the share of 'validation' held out as the check set.

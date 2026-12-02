@@ -21,6 +21,7 @@ license: BSD-3-Clause
 author: Nadeem Bitar
 maintainer: nadeem@gmail.com
 build-type: Simple
+extra-doc-files: CHANGELOG.md
 
 common common-options
   ghc-options:

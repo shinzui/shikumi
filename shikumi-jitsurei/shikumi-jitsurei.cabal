@@ -296,6 +296,31 @@ executable jitsurei-gepa-objectives
     shikumi-optimize,
     text,
 
+-- Find side questions with a scripted reflection model, fully offline.
+executable jitsurei-side-questions
+  import: common-options
+  main-is: SideQuestions.hs
+  hs-source-dirs: app
+  ghc-options:
+    -threaded
+    -rtsopts
+    -with-rtsopts=-N
+
+  build-depends:
+    aeson,
+    baikai >=0.11.0.0 && <0.12,
+    base >=4.20 && <5,
+    containers,
+    effectful,
+    generic-lens,
+    lens,
+    shikumi,
+    shikumi-compile,
+    shikumi-eval,
+    shikumi-optimize,
+    shikumi-testing,
+    text,
+
 -- Production-evidence optimization and promotion reports, replayed from the
 -- checked-in UC-7 fixture with no provider and no API key.
 executable jitsurei-evidence

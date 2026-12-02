@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-02
+* **Added**: CAP-48 for scoped model pinning (`withModel`) in the unreleased `shikumi` 0.6.0.0, built on CAP-4's ambient routing, and CAP-49 for side-question optimization in the unreleased `shikumi-optimize` 0.5.0.0. CAP-49 requires CAP-41, CAP-40 and CAP-48.
+
 ## 2026-11-30
 * **Added**: CAP-47 for remote MCP tools in `shikumi-tools` 0.5.0.0, built on
 CAP-28's runtime tool registration and `mori://shinzui/baikai/packages/baikai-mcp`.

@@ -97,7 +97,7 @@ No ADR covers side questions yet. EP-71 creates one (the next free handle on 202
 | 71 | Ask side questions and combine their evidence in decision programs | [71-ask-side-questions-and-combine-their-evidence-in-decision-programs.md](../plans/71-ask-side-questions-and-combine-their-evidence-in-decision-programs.md) | None | None | Complete |
 | 72 | Fit sparse combiners from metric scores | [72-fit-sparse-combiners-from-metric-scores.md](../plans/72-fit-sparse-combiners-from-metric-scores.md) | EP-71 M1 (the `Shikumi.Decision.Side` types and `applyCombiner`) | None | Complete |
 | 73 | Fit and select side questions against a metric | [73-fit-and-select-side-questions-against-a-metric.md](../plans/73-fit-and-select-side-questions-against-a-metric.md) | EP-71, EP-72 | None | Complete |
-| 74 | Propose and search side question lists by reflection | [74-propose-and-search-side-question-lists-by-reflection.md](../plans/74-propose-and-search-side-question-lists-by-reflection.md) | EP-71 M1 (the `SideQuestion` type, for its milestone 1); EP-73 (for milestones 2 and 3) | None | In Progress |
+| 74 | Propose and search side question lists by reflection | [74-propose-and-search-side-question-lists-by-reflection.md](../plans/74-propose-and-search-side-question-lists-by-reflection.md) | EP-71 M1 (the `SideQuestion` type, for its milestone 1); EP-73 (for milestones 2 and 3) | None | Complete |
 
 Status values: Not Started, In Progress, Complete, Cancelled.
 
@@ -164,14 +164,16 @@ Decisions that deserve ADR records, and their owners:
 
 ## Progress
 
-EP-71 (2026-12-01), EP-72 and EP-73 (2026-12-02) are complete: the runtime, the fitting code, and the fit-and-select optimizer with its engine are in place, with ADR-5 and ADR-19 amended. EP-74 is in progress and unblocked. There is no blocked plan and no external dependency: Baikai and `typesafe-hs` already carry everything the judgment route needs.
+All four child plans are complete: EP-71 (2026-12-01), EP-72, EP-73 and EP-74 (2026-12-02). The runtime, the fitting code, the fit-and-select optimizer and the reflection search are in place, with `withModel`, CAP-48, CAP-49, ADR-20 and the ADR-5 and ADR-19 amendments.
 
-- [ ] Cross-plan gate: the end-to-end offline acceptance in EP-74 passes with the published dependency cohort and no local override, `just check-adr` passes, and the full repository test suite passes.
+- [x] Cross-plan gate (2026-12-02; `shikumi-tools` needed `+RTS -N1` under load, IR-7): the end-to-end offline acceptance in EP-74 passes with the published dependency cohort and no local override, `just check-adr` passes, and the full repository test suite passes.
 
 
 ## Surprises & Discoveries
 
 - 2026-12-02 (EP-73): Choosing the penalty at the lowest cross-fitted loss left a noise question with a weight near 0.9 on EP-73's planted fixture, so the returned program asked it. EP-72's `fitField` now uses the one-standard-error rule; ADR-19 records it. EP-74's search relies on `sideWeights` being exactly zero for useless questions, which this rule makes the usual outcome.
+- 2026-12-02 (EP-74): The function name `sideQuestions` foreseen above did clash, and so did `CheckScores`' unprefixed fields with the names users give programs (`student`). EP-74 named its entry points `findSideQuestionsWith`/`findSideQuestions` and renamed `CheckScores`' fields with a `Score` suffix; neither was released.
+- 2026-12-02 (EP-74): The loopback timeout failed `cabal test all` a third time (FRIC-6). FRIC-4, FRIC-5 and FRIC-6 were promoted to IR-7 (`docs/improvement-requests/make-loopback-fixtures-reliable-under-parallel-load.md`).
 - 2026-12-02 (EP-73): The shikumi-tools loopback timeouts recurred under a second child (FRIC-4 under EP-71, FRIC-5 under EP-73): the same 1000 ms fixture timeout fails `cabal test all` on a loaded machine with no change to that package. Recurrence makes it a candidate for promotion at the initiative's friction triage.
 - 2026-12-02 (EP-73): `Shikumi.Optimize.SideQuestions.Engine` exports, besides the planned interface, `EngineOptions`/`defaultEngineOptions`, `checkQuestions`, `seededShuffle`, `stoppedReport` and `engine*` accessors, and the replay module gained `runResponsesWith`. EP-74 should use `seededShuffle` for its splits and `stoppedReport` when the engine cannot be built.
 
@@ -216,4 +218,8 @@ EP-71 (2026-12-01), EP-72 and EP-73 (2026-12-02) are complete: the runtime, the 
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+2026-12-02. Complete. Decision programs can ask yes/no side questions in their one request and combine the answers locally (EP-71), fit sparse combiners from metric scores (EP-72), keep a fixed list only for the outputs where it beats the student and a recalibrated student on held-out examples (EP-73), and find the list with a reflection model on its own pinned model (EP-74). On the offline planted fixture, held-out urgency accuracy rises from about 0.46 to 0.88 with one kept question; a wrong cut-off is fixed by recalibration alone, and an already-right student is returned unchanged. Everything runs inside the shared search session with run-local replay, so repeated requests cost no operations and budget stops never fail a run.
+
+Against the original vision: the boundaries held. Side questions live in `Params`; fitting has no numeric dependency; one decision node per program; the returned program is measured before return. Two choices changed during implementation: the penalty is chosen by the one-standard-error rule, because the lowest-loss penalty left noise questions in (recorded in ADR-19), and the multinomial solver needed covariance updates and cached linear predictors to be fast enough for tests (an implementation detail, left in EP-72). The public names changed to avoid clashes with `Params`.
+
+Lessons. Exported report fields need specific names. A selection rule that prefers simpler options on ties, plus a final measurement of the exact returned program, made the optimizer's behaviour on hard fixtures predictable. Recurring friction: the `shikumi-tools` loopback timeout under machine load cost a serial rerun under three children (FRIC-4, FRIC-5, FRIC-6) and is now IR-7.

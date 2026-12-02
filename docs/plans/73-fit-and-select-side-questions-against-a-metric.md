@@ -192,8 +192,8 @@ The report:
 ```haskell
 data FieldOption = StudentAnswer | ReanchorOnly | WithSideQuestions
 data CheckScores = CheckScores
-  { examples :: !Int, student :: !Double, reanchorOnly :: !(Maybe Double), sideQuestions :: !(Maybe Double)
-  , selected :: !Double, metricName :: !Text }
+  { checkExamples :: !Int, studentScore :: !Double, reanchorOnlyScore :: !(Maybe Double), sideQuestionsScore :: !(Maybe Double)
+  , selectedScore :: !Double, metricName :: !Text }
 data SideQuestionsReport = SideQuestionsReport
   { chosen :: !(Map Text FieldOption)
   , check :: !CheckScores

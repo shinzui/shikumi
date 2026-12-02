@@ -143,14 +143,14 @@ data FieldOption = StudentAnswer | ReanchorOnly | WithSideQuestions
   deriving stock (Eq, Ord, Show, Generic)
   deriving anyclass (ToJSON)
 
--- | Scores on the check set. @reanchorOnly@ and @sideQuestions@ score the
+-- | Scores on the check set. @reanchorOnlyScore@ and @sideQuestionsScore@ score the
 -- assignments that give every output that option where it is available.
 data CheckScores = CheckScores
-  { examples :: !Int,
-    student :: !Double,
-    reanchorOnly :: !(Maybe Double),
-    sideQuestions :: !(Maybe Double),
-    selected :: !Double,
+  { checkExamples :: !Int,
+    studentScore :: !Double,
+    reanchorOnlyScore :: !(Maybe Double),
+    sideQuestionsScore :: !(Maybe Double),
+    selectedScore :: !Double,
     metricName :: !Text
   }
   deriving stock (Eq, Show, Generic)

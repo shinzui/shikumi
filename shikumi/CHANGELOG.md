@@ -11,6 +11,10 @@
   `clearCombiner`.
 - Add `parseResponseWithParams`, `responseEvidence`, `deriveFieldCorrected`,
   `evidenceObjectWith`, `evidenceResponse` and `withSideQuestions`.
+- Add `Shikumi.Routing.withModel`: route the requests made inside an action to a
+  chosen model instead of the ambient one. Pinned requests are realized once for
+  that model and passed through by `routeLLM`; unmarked requests are routed as
+  before.
 
 ### Changed
 

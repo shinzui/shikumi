@@ -41,7 +41,7 @@ data Candidate = Candidate {candidateQuestions :: ![SideQuestion], candidateMean
 -- selected program. The training examples are split, with shuffles seeded by
 -- the session's @deterministicSeed@, into a fit set (combiners are fitted on
 -- it), search examples (lists are compared on them) and check examples (the
--- final per-output selection uses them): see 'SideQuestionsConfig'.
+-- final per-output selection uses them): see t'SideQuestionsConfig'.
 --
 -- Up to 'maxProposals' times: the list with the highest mean search score so far
 -- (the earliest on ties) is the parent; a batch of fit rows is scored with it;

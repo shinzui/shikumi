@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-02
+* **Addition**: IR-7 requests loopback fixtures that stay reliable under parallel load, promoted from FRIC-4, FRIC-5 and FRIC-6.
+
 ## 2026-11-26
 * **Update**: IR-6 requests evaluate competing actant explanations against a pinned evidence selection.
 

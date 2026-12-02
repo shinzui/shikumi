@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add `jitsurei-side-questions`: an offline run of `findSideQuestionsWith` with a
+  scripted reflection model pinned to a second model, raising held-out accuracy by
+  keeping one proposed question.
+
 - Upgrade `mori://shinzui/baikai/packages/baikai` to `>=0.11.0.0 && <0.12`.
 - Upgrade `mori://shinzui/baikai/packages/baikai-openai` to `>=0.7.4.0 && <0.8`.
 
