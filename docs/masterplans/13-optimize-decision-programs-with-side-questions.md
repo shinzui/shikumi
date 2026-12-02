@@ -16,6 +16,11 @@ provenance:
       at: 2026-12-02T01:54:24Z
       mode: "update"
       note: "add a capability record for scoped model pinning (withModel)"
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-02T05:25:23Z
+      mode: "implement"
+      note: "track child plan implementation status"
 ---
 
 # Optimize decision programs with side questions
@@ -89,7 +94,7 @@ No ADR covers side questions yet. EP-71 creates one (the next free handle on 202
 
 | # | Title | Path | Hard Deps | Soft Deps | Status |
 |---|-------|------|-----------|-----------|--------|
-| 71 | Ask side questions and combine their evidence in decision programs | [71-ask-side-questions-and-combine-their-evidence-in-decision-programs.md](../plans/71-ask-side-questions-and-combine-their-evidence-in-decision-programs.md) | None | None | Not Started |
+| 71 | Ask side questions and combine their evidence in decision programs | [71-ask-side-questions-and-combine-their-evidence-in-decision-programs.md](../plans/71-ask-side-questions-and-combine-their-evidence-in-decision-programs.md) | None | None | In Progress |
 | 72 | Fit sparse combiners from metric scores | [72-fit-sparse-combiners-from-metric-scores.md](../plans/72-fit-sparse-combiners-from-metric-scores.md) | EP-71 M1 (the `Shikumi.Decision.Side` types and `applyCombiner`) | None | Not Started |
 | 73 | Fit and select side questions against a metric | [73-fit-and-select-side-questions-against-a-metric.md](../plans/73-fit-and-select-side-questions-against-a-metric.md) | EP-71, EP-72 | None | Not Started |
 | 74 | Propose and search side question lists by reflection | [74-propose-and-search-side-question-lists-by-reflection.md](../plans/74-propose-and-search-side-question-lists-by-reflection.md) | EP-71 M1 (the `SideQuestion` type, for its milestone 1); EP-73 (for milestones 2 and 3) | None | Not Started |
@@ -159,7 +164,7 @@ Decisions that deserve ADR records, and their owners:
 
 ## Progress
 
-Planning is complete as of 2026-12-01; no child plan has started. There is no blocked plan and no external dependency: Baikai and `typesafe-hs` already carry everything the judgment route needs.
+Planning is complete as of 2026-12-01. EP-71 is in progress: its milestone 1 (`Shikumi.Decision.Side` and `deriveFieldCorrected`) landed on 2026-12-01, which unblocks EP-72 and EP-74 milestone 1. There is no blocked plan and no external dependency: Baikai and `typesafe-hs` already carry everything the judgment route needs.
 
 - [ ] Cross-plan gate: the end-to-end offline acceptance in EP-74 passes with the published dependency cohort and no local override, `just check-adr` passes, and the full repository test suite passes.
 

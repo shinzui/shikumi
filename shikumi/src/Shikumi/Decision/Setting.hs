@@ -1,6 +1,6 @@
 -- | Pure per-field calibration settings and local derivation. These values never
 -- enter provider requests or response-cache identity.
-module Shikumi.Decision.Setting (DecisionSetting (..), defaultSetting, validateSetting, deriveField) where
+module Shikumi.Decision.Setting (DecisionSetting (..), defaultSetting, validateSetting, deriveField, deriveFieldCorrected) where
 
 import Data.Aeson (FromJSON (..), ToJSON (..), Value (..), object, toJSON, withObject, (.:), (.=))
 import Data.Aeson.KeyMap qualified as KM
@@ -13,6 +13,7 @@ import Data.Text (Text)
 import GHC.Generics (Generic)
 import Shikumi.Decision (Judgment (..), JudgmentKind (..))
 import Shikumi.Decision qualified as D
+import Shikumi.Decision.Side (Corrected (..))
 import Shikumi.Error (ShikumiError (..))
 
 data DecisionSetting
@@ -83,3 +84,27 @@ deriveField j stored ev = do
     located msg = SchemaMismatch (judgmentField j <> ": " <> msg)
     annotate result (Object o) = Object (KM.insert "x-shikumi-derived" result o)
     annotate _ v = v
+
+-- | Derive from a combiner's corrected answer, applying the field's setting on
+-- top of it exactly as 'deriveField' does. A yes/no derives from the corrected
+-- probability; a choice from the corrected distribution with a confidence
+-- recomputed from it; a score keeps the model's level probabilities and
+-- confidence and changes only its value and level.
+deriveFieldCorrected :: Judgment -> Maybe DecisionSetting -> Corrected -> D.FieldEvidence -> Either ShikumiError Value
+deriveFieldCorrected j stored corrected ev = case (judgmentKind j, corrected, ev) of
+  (JudgeBoolean {}, CorrectedNoul p, D.FieldNoul _) -> deriveField j stored (D.FieldNoul (D.NoulEvidence p))
+  (JudgeChoice labels, CorrectedChoice ps, D.FieldChoice _) ->
+    let n = length labels
+        top = if null ps then 0 else maximum (map snd ps)
+        conf
+          | n <= 1 = 1
+          | otherwise = max 0 (min 1 ((top - 1 / fromIntegral n) / (1 - 1 / fromIntegral n)))
+     in deriveField j stored (D.FieldChoice (D.ChoiceEvidence (Map.fromList ps) (Just conf)))
+  (JudgeOrdered _, CorrectedScore v, D.FieldScore e) -> do
+    setting <- first ValidationFailure (validateSetting j (fromMaybe (defaultSetting j) stored))
+    case setting of
+      ScoreSetting cs -> case toJSON e of
+        Object o -> pure (Object (KM.insert "x-shikumi-derived" (toJSON (v, length (filter (<= v) cs))) o))
+        other -> pure other
+      _ -> Left (ValidationFailure (judgmentField j <> ": setting kind does not match the decision field"))
+  _ -> Left (SchemaMismatch (judgmentField j <> ": corrected answer kind does not match judgment"))

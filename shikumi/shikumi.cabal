@@ -45,6 +45,7 @@ library
     Shikumi.Decision
     Shikumi.Decision.Runtime
     Shikumi.Decision.Setting
+    Shikumi.Decision.Side
     Shikumi.Effect.Time
     Shikumi.Error
     Shikumi.LLM
@@ -106,6 +107,7 @@ test-suite shikumi-test
     ConstraintSpec
     ContinuationSpec
     DecisionDeriveSpec
+    DecisionSideSpec
     EndToEndSpec
     ErrorSpec
     FallbackGuideSpec

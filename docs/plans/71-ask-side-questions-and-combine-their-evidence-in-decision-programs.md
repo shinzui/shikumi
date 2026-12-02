@@ -11,6 +11,12 @@ provenance:
     model: "claude-fable-5-2"
     harness: "claude-code"
     at: 2026-12-01T23:53:44Z
+  revisions:
+    - model: "claude-opus-5-5"
+      harness: "claude-code"
+      at: 2026-12-02T05:25:23Z
+      mode: "implement"
+      note: "implement side questions and combiners in the decision runtime"
 ---
 
 # Ask side questions and combine their evidence in decision programs
@@ -34,7 +40,7 @@ This plan delivers only the runtime. Fitting combiners and inventing side questi
 
 ## Progress
 
-- [ ] Milestone 1: the pure module `Shikumi.Decision.Side` and `deriveFieldCorrected` exist, and the core test suite proves the feature rules, the three combiner formulas, validation, and JSON round trips.
+- [x] Milestone 1: the pure module `Shikumi.Decision.Side` and `deriveFieldCorrected` exist, and the core test suite proves the feature rules, the three combiner formulas, validation, and JSON round trips. (2026-12-01: `cabal test shikumi` passes 311 tests, 11 of them in the new `DecisionSide` group; the side-question cap is exported as `maxSideQuestions`.)
 - [ ] Milestone 2: a blocking decision node with side questions and combiners in its `Params` asks them in its one request and returns corrected answers on the judgment-only route (through the loopback fixture and Baikai's judgment compiler) and on the generative route; request identity changes with the questions and not with the weights.
 - [ ] Milestone 3: streamed predictions, compiled-program save and load, and trace replay behave the same; ReAnchor reads evidence through the shared reader; the user guide and the new ADR are written and `just check-adr` passes.
 

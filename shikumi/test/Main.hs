@@ -9,6 +9,7 @@ import CombinatorSpec qualified
 import ConstraintSpec qualified
 import ContinuationSpec qualified
 import DecisionDeriveSpec qualified
+import DecisionSideSpec qualified
 import EndToEndSpec qualified
 import ErrorSpec qualified
 import FallbackGuideSpec qualified
@@ -42,6 +43,7 @@ main =
       [ AttemptEvidenceSpec.tests,
         ResponsesSpec.tests,
         DecisionDeriveSpec.tests,
+        DecisionSideSpec.tests,
         RequestDefaultsSpec.tests,
         ContinuationSpec.tests,
         ErrorSpec.tests,
