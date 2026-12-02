@@ -23,6 +23,7 @@ import RandomSearchSpec qualified
 import ReAnchorSpec qualified
 import SearchSpec qualified
 import SeedingSpec qualified
+import SideFitSpec qualified
 import SideRegressionSpec qualified
 import StructureSpec qualified
 import Test.Tasty (defaultMain, testGroup)
@@ -34,6 +35,7 @@ main =
       "shikumi-optimize"
       [ StructureSpec.tests,
         SideRegressionSpec.tests,
+        SideFitSpec.tests,
         OptimizeSpec.tests,
         LabeledFewShotSpec.tests,
         BootstrapSpec.tests,

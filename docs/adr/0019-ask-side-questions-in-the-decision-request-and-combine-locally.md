@@ -5,7 +5,7 @@ description: Store yes/no side questions and per-field combiners in a decision n
 docId: ADR-19
 status: Accepted
 date: 2026-12-01
-timestamp: 2026-12-01T23:59:00Z
+timestamp: 2026-12-02T06:30:00Z
 generated:
   by: agent:anthropic/claude-opus-5-5
   at: 2026-12-01T23:59:00Z
@@ -68,6 +68,17 @@ and carry one side weight per side question; side questions require at least
 one such field. These are `ValidationFailure`s raised before any request and
 rechecked at decode time, because decoding can be reached without request
 preparation (replay, `parseResponseWithParams`).
+
+Combiners are fitted in `shikumi-optimize` by solvers written in this
+repository (`Shikumi.Optimize.SideQuestions.Regression`): a coordinate-descent
+lasso for scores and damped Newton steps over the same coordinate descent for
+the two- and many-class L1 logistic regressions. The intercept is unpenalized
+and features are not standardized, so fitted weights are not expected to match
+scikit-learn's `liblinear`, which penalizes the intercept; the contract is
+behavioural (exact zero weights for unhelpful questions at an adequate penalty,
+held-out improvement), checked against first-order optimality conditions. No
+numeric library is a dependency. Fitting calls core's `originalFeatures`,
+`applyCombiner` and `applyKnots` rather than restating them.
 
 ## Consequences
 

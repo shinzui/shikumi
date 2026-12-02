@@ -25,6 +25,7 @@ module Shikumi.Decision.Side
     keepSideQuestions,
     validateCombiner,
     applyCombiner,
+    applyKnots,
   )
 where
 

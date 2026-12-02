@@ -39,19 +39,37 @@ The optimizer that feeds this code real evidence is a separate plan, `docs/plans
 ## Progress
 
 - [x] Milestone 1: `Shikumi.Optimize.SideQuestions.Regression` solves the weighted L1-penalized least squares, two-class logistic and many-class logistic problems, and its tests verify each solution against the optimality conditions on fixed synthetic data. (2026-12-01: `cabal test shikumi-optimize -p SideRegression` passes 12 cases in 0.5 s; every gap is below `1e-5` at three penalties per solver.)
-- [ ] Milestone 2: `Shikumi.Optimize.SideQuestions.Fit` turns answer scores into targets, fits a combiner per decision kind, cross-fits, chooses the penalty, and fits Score knots; the planted-question tests pass for Noul, Choice and Score.
-- [ ] Milestone 3: `reanchorSetting` converts a fit with no side questions into a decision setting for each kind, every returned setting passes `validateSetting`, and the ADR records the solver choice.
+- [x] Milestone 2: `Shikumi.Optimize.SideQuestions.Fit` turns answer scores into targets, fits a combiner per decision kind, cross-fits, chooses the penalty, and fits Score knots; the planted-question tests pass for Noul, Choice and Score. (2026-12-01: `cabal test shikumi-optimize -p SideFit` passes; cross-fitted accuracy exceeds 0.8 on the planted yes/no and choice problems, a noise question's weight is exactly `0.0` at C = 0.1, and knots raise the score problem's mean table score.)
+- [x] Milestone 3: `reanchorSetting` converts a fit with no side questions into a decision setting for each kind, every returned setting passes `validateSetting`, and the ADR records the solver choice. (2026-12-02: the four recalibration cases pass, including a threshold within 0.05 of 0.3 and a recalibrated Score that beats the default cuts; ADR-19 records the solvers; `cabal test shikumi-optimize` passes 167 in 1.7 s; `just check-adr` and `just check-haddock shikumi-optimize` pass.)
 
 
 ## Surprises & Discoveries
 
-(None yet.)
+- 2026-12-01: With the penalty chosen by cross-fitting on strongly planted synthetic problems (a side question right nine times in ten), the loss keeps falling as the penalty weakens, the grid picks C = 3, and a random side question keeps a small nonzero weight (for example -1.30 against +6.14 for the planted one). That is correct L1 behaviour for the data, not a solver defect: the optimality gap is below `1e-5`. The exact-zero property holds at a moderate penalty (C = 0.1). The planted tests therefore check the cross-fitted fit for accuracy and a dominant planted weight, and check exact zeros at C = 0.1. Consequence for `docs/plans/73-fit-and-select-side-questions-against-a-metric.md`: a noise question may survive the cross-fitted penalty with a small weight; the held-out comparison, not the zero weight, is what keeps it from hurting.
+- 2026-12-01: The first test generator derived each draw's seed linearly from the example index and slot and used one LCG step, so streams from nearby seeds were linearly related and the "random" side question was a function of the label. The tests now hash seeds through the SplitMix64 finalizer.
+- 2026-12-01: Block coordinate descent for the many-class problem needs about 100 sweeps at C = 3 or 10, so one choice fit on 200 rows takes about 80 ms and a full cross-fitted penalty search about 1.5 s. Per-sweep costs were cut by covariance updates (a d-by-d Gram matrix per Newton step) and by line-search trials that move only the changed class's predictor.
 
 
 ## Decision Log
 
 - Decision: Solve both logistic problems by damped Newton steps whose quadratic models are minimized by the lasso's coordinate descent (the glmnet method), instead of proximal gradient descent.
   Rationale: The plan names this method as the fallback if proximal gradient misses the gap tolerance. Choosing it from the start costs no extra code (the weighted lasso is shared by all three solvers), converges in tens of steps rather than thousands, and soft-thresholding yields exact zeros. Each Newton step is accepted only after an Armijo backtracking test on the true objective, so the objective never rises. A multinomial step updates one class at a time with the exact Hessian of that class's block.
+  Date: 2026-12-01
+
+- Decision: `FieldFit`'s penalty field is named `chosenPenalty`, not `penalty`.
+  Rationale: `FitOptions` also has a `penalty` field; with both in one module every `defaultFitOptions {penalty = ...}` update is an ambiguous record update, which GHC warns will stop compiling. The master plan's Integration Points and `docs/plans/73-fit-and-select-side-questions-against-a-metric.md` were updated in the same change.
+  Date: 2026-12-01
+
+- Decision: Core's `Shikumi.Decision.Side` exports `applyKnots`, which the knot search calls.
+  Rationale: The knot search must map values exactly as the runtime does; exporting the existing function is the way to reuse it rather than restating it.
+  Date: 2026-12-01
+
+- Decision: The planted tests assert exact zero weights at a fixed moderate penalty (C = 0.1), and with the cross-fitted penalty assert cross-fitted accuracy and that the noise weight is under a third of the planted weight.
+  Rationale: See Surprises & Discoveries: the cross-fitted penalty legitimately keeps a small noise weight on these data. The acceptance criterion "a noise column's weight is exactly `0.0`" is met where it is a property of the solver.
+  Date: 2026-12-01
+
+- Decision: `reanchorSetting` fits at the supplied penalty when one is given and at C = 1 otherwise, and forces Score cuts strictly inside the range in two passes (forward for increase, backward for the upper bound).
+  Rationale: The reference uses the configured penalty for its side-free fit; with none it is 1. A single forward nudge can push the last cut past `levels - 1` when several cuts pile up at the top.
   Date: 2026-12-01
 
 - Decision: `optimalityGap` takes a `Problem` value (`LassoProblem`, `LogisticProblem`, `MultinomialProblem`) and the fitted predictors.
@@ -73,7 +91,11 @@ The optimizer that feeds this code real evidence is a separate plan, `docs/plans
 
 ## Outcomes & Retrospective
 
-(To be filled during and after implementation.)
+Completed 2026-12-02. `Shikumi.Optimize.SideQuestions.Regression` and `Shikumi.Optimize.SideQuestions.Fit` exist with the interfaces in Interfaces and Dependencies (with `FieldFit`'s field renamed to `chosenPenalty`, plus `penaltyGrid` and `defaultFitOptions`). All three solvers meet the first-order optimality conditions to `1e-5`; fitting reuses core's feature rules, `applyCombiner` and `applyKnots`; no package dependency was added.
+
+The main lesson is about the contract rather than the code: "useless questions get exactly zero weight" is a property of the solver at an adequate penalty, but the cross-fitted penalty choice may legitimately keep a weak noise weight when the planted signal is strong. EP-73's held-out comparison is the guard against such a question hurting the returned program.
+
+No friction entries were recorded under this plan.
 
 
 ## Context and Orientation
@@ -151,7 +173,7 @@ data FitOptions = FitOptions
   , targetCuts :: !(Maybe [Double]) -- Score only: the cuts answers will be read against
   }
 data FoldFits = FoldFits {assignment :: ![Int], foldCombiners :: ![Combiner]}
-data FieldFit = FieldFit {combiner :: !Combiner, penalty :: !Double, foldFits :: !(Maybe FoldFits)}
+data FieldFit = FieldFit {combiner :: !Combiner, chosenPenalty :: !Double, foldFits :: !(Maybe FoldFits)}
 fitField :: FitOptions -> Judgment -> [FieldEvidence] -> [[Double]] -> [[Double]] -> Either Text FieldFit
 ```
 
@@ -240,7 +262,7 @@ data ClassWeight = UniformClasses | BalancedClasses
 data FitOptions = FitOptions {penalty :: !(Maybe Double), classWeight :: !ClassWeight, folds :: !(Maybe [Int]), targetCuts :: !(Maybe [Double])}
 defaultFitOptions :: FitOptions
 data FoldFits = FoldFits {assignment :: ![Int], foldCombiners :: ![Combiner]}
-data FieldFit = FieldFit {combiner :: !Combiner, penalty :: !Double, foldFits :: !(Maybe FoldFits)}
+data FieldFit = FieldFit {combiner :: !Combiner, chosenPenalty :: !Double, foldFits :: !(Maybe FoldFits)}
 metricTargets :: JudgmentKind -> [[Double]] -> [(Int, Double, Double)]
 bestAnswers :: JudgmentKind -> [[Double]] -> [Double]
 assignFolds :: Int -> Int -> [Double] -> Maybe [Int]

@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-02
+* **Update**: ADR-19: record that combiners are fitted by in-repository solvers with an unpenalized intercept and unstandardized features, so weights differ from scikit-learn's.
+
 ## 2026-12-01
 * **Added**: ADR-19: ask yes/no side questions in the decision request (entering request identity) and apply per-field combiners locally after retrieval; ADR-15 points to it.
 

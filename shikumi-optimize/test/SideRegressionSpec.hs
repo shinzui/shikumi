@@ -1,16 +1,23 @@
-module SideRegressionSpec (tests, uniforms) where
+module SideRegressionSpec (tests, uniforms, mix) where
 
+import Data.Bits (shiftR, xor)
 import Data.Word (Word64)
 import Shikumi.Optimize.SideQuestions.Regression
 import Test.Tasty (TestTree, testGroup)
 import Test.Tasty.HUnit (assertBool, testCase, (@?=))
 
--- | A deterministic stream of uniforms in [0, 1) from a 64-bit LCG.
+-- | A deterministic stream of uniforms in [0, 1): a Weyl sequence passed
+-- through the SplitMix64 finalizer, so streams from nearby seeds are unrelated.
 uniforms :: Word64 -> [Double]
-uniforms seed = map toUnit (drop 1 (iterate next seed))
+uniforms seed = [toUnit (mix (mix seed + fromIntegral i * 0x9e3779b97f4a7c15)) | i <- [1 :: Int ..]]
   where
-    next s = s * 6364136223846793005 + 1442695040888963407
-    toUnit s = fromIntegral (s `div` 2048) / 9007199254740992
+    toUnit s = fromIntegral (s `shiftR` 11) / 9007199254740992
+
+mix :: Word64 -> Word64
+mix z0 =
+  let z1 = (z0 `xor` (z0 `shiftR` 30)) * 0xbf58476d1ce4e5b9
+      z2 = (z1 `xor` (z1 `shiftR` 27)) * 0x94d049bb133111eb
+   in z2 `xor` (z2 `shiftR` 31)
 
 chunks :: Int -> [a] -> [[a]]
 chunks k xs = case splitAt k xs of

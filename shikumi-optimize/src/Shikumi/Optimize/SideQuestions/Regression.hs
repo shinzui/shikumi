@@ -72,36 +72,43 @@ softThreshold x t
 
 -- | Minimize @(1/2) sum_i h_i (z_i - c - x_i . b)^2 + lambda * |b|_1@ by cyclic
 -- coordinate descent from @b0@, with the intercept unpenalized. Columns are
--- centred by their @h@-weighted means so the intercept separates.
+-- centred by their @h@-weighted means so the intercept separates, and the
+-- sweeps use covariance updates: the weighted Gram matrix of the centred columns
+-- is formed once, so a sweep costs @O(d^2)@ rather than @O(n d)@.
 weightedLasso :: Double -> Int -> Double -> [Vector Double] -> Vector Double -> Vector Double -> [Double] -> ([Double], Double)
 weightedLasso lambda maxSweeps tol cols z h b0
   | hsum <= 0 = (map (const 0) b0, 0)
   | otherwise = (bFinal, zbar - sum (zipWith (*) means bFinal))
   where
+    d = length cols
     hsum = U.sum h
     wmean v = U.sum (U.zipWith (*) h v) / hsum
     means = map wmean cols
-    centred = zipWith (\col m -> U.map (subtract m) col) cols means
+    centred = V.fromList (zipWith (\col m -> U.map (subtract m) col) cols means)
     zbar = wmean z
     zc = U.map (subtract zbar) z
-    vs = [U.sum (U.zipWith (\hi x -> hi * x * x) h col) | col <- centred]
-    r0 = U.zipWith (-) zc (foldl' (\acc (col, bj) -> if bj == 0 then acc else U.zipWith (\a x -> a + bj * x) acc col) (U.replicate (U.length z) 0) (zip centred b0))
-    bFinal = go 0 b0 r0
-    go :: Int -> [Double] -> Vector Double -> [Double]
-    go sweep b r
+    hx = V.map (U.zipWith (*) h) centred
+    gram = V.generate d (\j -> U.generate d (\k -> U.sum (U.zipWith (*) (hx V.! j) (centred V.! k))))
+    q = U.generate d (\j -> U.sum (U.zipWith (*) (hx V.! j) zc))
+    start = U.fromList b0
+    s0 = U.generate d (\j -> U.sum (U.zipWith (*) (gram V.! j) start))
+    bFinal = U.toList (go 0 start s0)
+    go :: Int -> Vector Double -> Vector Double -> Vector Double
+    go sweep b s
       | sweep >= maxSweeps = b
       | otherwise =
-          let (b', r', change) = foldl' step ([], r, 0) (zip3 centred vs b)
-              bNext = reverse b'
-           in if change < tol then bNext else go (sweep + 1) bNext r'
-    step (acc, r, change) (col, v, bj)
-      | v <= 1e-300 = (0 : acc, if bj == 0 then r else U.zipWith (\ri x -> ri + bj * x) r col, max change (abs bj))
-      | otherwise =
-          let rho = U.sum (U.zipWith3 (\hi x ri -> hi * x * ri) h col r) + v * bj
-              new = softThreshold rho lambda / v
-              delta = new - bj
-              r' = if delta == 0 then r else U.zipWith (\ri x -> ri - delta * x) r col
-           in (new : acc, r', max change (abs delta))
+          let (b', s', change) = foldl' step (b, s, 0) [0 .. d - 1]
+           in if change < tol then b' else go (sweep + 1) b' s'
+    step (b, s, change) j =
+      let gjj = (gram V.! j) U.! j
+          bj = b U.! j
+          new
+            | gjj <= 1e-300 = 0
+            | otherwise = softThreshold ((q U.! j) - (s U.! j) + gjj * bj) lambda / gjj
+          delta = new - bj
+       in if delta == 0
+            then (b, s, change)
+            else (b U.// [(j, new)], U.zipWith (\si gk -> si + delta * gk) s (gram V.! j), max change (abs delta))
 
 -- ---------------------------------------------------------------------------
 -- Lasso
@@ -186,23 +193,31 @@ l1Multinomial c k rows labels ws
     initial = [Fitted (replicate d 0) (if cls `elem` present then 0 else -1000) | cls <- [0 .. k - 1]]
     labelV = U.fromList labels
     etas ps = [linear n cols b b0 | Fitted b b0 <- ps]
-    smooth ps =
-      let es = etas ps
-          ev = V.fromList es
+    -- The smooth part from the linear predictors of every class.
+    smoothFrom es =
+      let ev = V.fromList es
           lse = foldr1 (U.zipWith logAddExp) es
           picked = U.imap (\i l -> (ev V.! l) U.! i) labelV
        in U.sum (U.zipWith3 (\wi l e -> wi * (l - e)) w lse picked)
-    objective ps = smooth ps + lambda * sum [sum (map abs b) | Fitted b _ <- ps]
+    l1 ps = lambda * sum [sum (map abs b) | Fitted b _ <- ps]
     fitted = sweeps 0 initial
     sweeps :: Int -> [Fitted] -> [Fitted]
     sweeps iter ps
       | iter >= 500 = ps
       | otherwise =
-          let (ps', moved) = foldl' updateClass (ps, 0) present
-           in if moved < 1e-11 then ps' else sweeps (iter + 1) ps'
-    updateClass (ps, moved) cls =
-      let es = etas ps
-          lse = foldr1 (U.zipWith logAddExp) es
+          let (ps', _) = foldl' updateClass (ps, etas ps) present
+              centred = recentre ps'
+              moved = maximum (0 : [max (abs (c1 - c0)) (maximum (0 : map abs (zipWith (-) b1 b0))) | (Fitted b0 c0, Fitted b1 c1) <- zip ps centred])
+           in if moved < 1e-11 then centred else sweeps (iter + 1) centred
+    -- The objective is unchanged by a shift shared by every present class's
+    -- intercept; pin that direction so convergence is measurable.
+    recentre ps =
+      let shift = sum [c | (cls, Fitted _ c) <- zip [0 ..] ps, cls `elem` present] / fromIntegral (length present)
+       in [if cls `elem` present then Fitted b (c - shift) else f | (cls, f@(Fitted b c)) <- zip [0 :: Int ..] ps]
+    -- One damped Newton step on a single class, holding the others fixed. The
+    -- quadratic model uses that class's exact block Hessian.
+    updateClass (ps, es) cls =
+      let lse = foldr1 (U.zipWith logAddExp) es
           Fitted b b0 = ps !! cls
           eta = es !! cls
           p = U.zipWith (\e l -> exp (e - l)) eta lse
@@ -213,13 +228,21 @@ l1Multinomial c k rows labels ws
           (bNew, b0New) = weightedLasso lambda 10000 1e-13 cols z h b
           db = zipWith (-) bNew b
           db0 = b0New - b0
-          gradDot = sum [U.sum (U.zipWith (*) g col) * dj | (col, dj) <- zip cols db] + U.sum g * db0
+          dEta = linear n cols db db0
+          gradDot = U.sum (U.zipWith (*) g dEta)
           decrease = gradDot + lambda * (sum (map abs bNew) - sum (map abs b))
-          replace s = [if j == cls then Fitted (zipWith (\bj dj -> bj + s * dj) b db) (b0 + s * db0) else q | (j, q) <- zip [0 ..] ps]
-          size = maximum (abs db0 : map abs db)
-       in case lineSearch (objective ps) decrease replace objective of
-            Nothing -> (ps, moved)
-            Just (ps', s) -> (ps', max moved (s * size))
+          penaltyRest = l1 ps - lambda * sum (map abs b)
+          trial s =
+            let b' = zipWith (\bj dj -> bj + s * dj) b db
+                eta' = U.zipWith (\e de -> e + s * de) eta dEta
+             in (b', b0 + s * db0, eta')
+          value (b', _, eta') = smoothFrom (replaceAt cls eta' es) + penaltyRest + lambda * sum (map abs b')
+       in case lineSearch (smoothFrom es + l1 ps) decrease trial value of
+            Nothing -> (ps, es)
+            Just ((b', c', eta'), _) -> (replaceAt cls (Fitted b' c') ps, replaceAt cls eta' es)
+
+replaceAt :: Int -> a -> [a] -> [a]
+replaceAt i x xs = [if j == i then x else y | (j, y) <- zip [0 ..] xs]
 
 logAddExp :: Double -> Double -> Double
 logAddExp a b
@@ -233,7 +256,8 @@ lineSearch f0 decrease at value = go (0 :: Int) 1
   where
     go k s
       | k >= 60 = Nothing
-      | not (isNaN f) && f <= f0 + 1e-4 * s * min 0 decrease = Just (point, s)
+      | decrease >= 0 = Nothing
+      | not (isNaN f) && f <= f0 + 1e-4 * s * decrease + 1e-14 * abs f0 = Just (point, s)
       | otherwise = go (k + 1) (s / 2)
       where
         point = at s

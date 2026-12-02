@@ -69,6 +69,7 @@ library
     Shikumi.Optimize.ReAnchor.Replay
     Shikumi.Optimize.Report
     Shikumi.Optimize.Search
+    Shikumi.Optimize.SideQuestions.Fit
     Shikumi.Optimize.SideQuestions.Regression
     Shikumi.Optimize.Structure
     Shikumi.Optimize.Types
@@ -118,6 +119,7 @@ test-suite shikumi-optimize-test
     ReAnchorSpec
     SearchSpec
     SeedingSpec
+    SideFitSpec
     SideRegressionSpec
     StructureSpec
     StubLM
