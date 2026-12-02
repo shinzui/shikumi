@@ -22,11 +22,23 @@
 -- one operation; every other pass is replayed and costs a candidate slot only.
 -- When the budget runs out the student is returned unchanged and the report's
 -- @stoppedEarly@ is set.
+--
+-- 'findSideQuestionsWith' also invents the list: a reflection model reads the
+-- examples the program gets wrong and proposes questions, a few times, and the
+-- list with the best mean score on search examples goes through the same
+-- selection. Each proposal adds about @k + 2@ candidate slots and @fit + search@
+-- decision requests plus one reflection request.
 module Shikumi.Optimize.SideQuestions
   ( SideQuestionsConfig (..),
     defaultSideQuestionsConfig,
     fitSideQuestionsWith,
     fitSideQuestions,
+    findSideQuestionsWith,
+    findSideQuestions,
+    sideQuestionProposer,
+    ProposeIn (..),
+    ProposeOut (..),
+    ProposedQuestion (..),
     SideQuestionsReport (..),
     CheckScores (..),
     FieldOption (..),
@@ -48,36 +60,13 @@ import Shikumi.Error (ShikumiError (..))
 import Shikumi.Eval (Dataset, Metric, dataset, datasetExamples, datasetSize)
 import Shikumi.LLM (LLM)
 import Shikumi.Optimize.Execution
+import Shikumi.Optimize.SideQuestions.Config
 import Shikumi.Optimize.SideQuestions.Engine
 import Shikumi.Optimize.SideQuestions.Fit (ClassWeight (..))
+import Shikumi.Optimize.SideQuestions.Propose (ProposeIn (..), ProposeOut (..), ProposedQuestion (..), sideQuestionProposer)
+import Shikumi.Optimize.SideQuestions.Search
 import Shikumi.Optimize.Types (ConfiguredOptimizer (..))
 import Shikumi.Program (Program, nodeDecisionFieldsIndexed)
-
-data SideQuestionsConfig i o = SideQuestionsConfig
-  { -- | Held-out examples for the final comparison.
-    checkSet :: !(Maybe (Dataset i o)),
-    -- | Examples for the reflection search; used as the check set here when
-    -- 'checkSet' is absent.
-    validation :: !(Maybe (Dataset i o)),
-    -- | Reflection search: the share of 'validation' held out as the check set.
-    checkFraction :: !Double,
-    -- | 'Nothing' means 10 for one decision output, 15 for several.
-    maxQuestions :: !(Maybe Int),
-    -- | Reflection search: proposals to make.
-    maxProposals :: !Int,
-    -- | Reflection search: fit rows shown per proposal.
-    reflectionBatch :: !Int,
-    -- | The logistic @C@; 'Nothing' chooses it per output by cross-fitting.
-    penalty :: !(Maybe Double),
-    classWeight :: !ClassWeight,
-    foldCount :: !Int,
-    -- | Scores @(expected, predicted)@ pairs; replaces the mean of the metric
-    -- in the comparisons on the check set.
-    datasetMetric :: !(Maybe ([(o, o)] -> Double))
-  }
-
-defaultSideQuestionsConfig :: SideQuestionsConfig i o
-defaultSideQuestionsConfig = SideQuestionsConfig Nothing Nothing 0.5 Nothing 3 60 Nothing UniformClasses 5 Nothing
 
 -- | Fit and select a fixed list of side questions. The check set is
 -- 'checkSet', else 'validation', else a third of the training examples chosen
@@ -93,7 +82,7 @@ fitSideQuestionsWith ::
   Program i o ->
   Eff es (CompiledProgram i o, SideQuestionsReport)
 fitSideQuestionsWith config qs session train metric program = do
-  let SideQuestionsConfig checkConfigured validationConfigured _ maxQ _ _ pen cw folds dm = config
+  let SideQuestionsConfig checkConfigured validationConfigured _ maxQ _ _ pen cw folds dm _ = config
       outputs = case [js | js <- nodeDecisionFieldsIndexed program, not (null js)] of
         js : _ -> js
         [] -> []

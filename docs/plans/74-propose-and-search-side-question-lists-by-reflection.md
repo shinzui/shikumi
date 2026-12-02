@@ -50,13 +50,14 @@ The behaviour is visible in an offline example, `cabal run jitsurei-side-questio
 ## Progress
 
 - [x] Milestone 1: a scope can pin its model with `withModel`; the proposer program, the cleaning of proposed questions, and the rendering of the reflection inputs exist and are tested without any optimizer. (2026-12-02: `withModel` is in `Shikumi.Routing`; the two new routing cases and the pinned request-defaults case pass beside all existing routing and request-default tests; `cabal test shikumi-optimize -p SidePropose` passes four cases.)
-- [ ] Milestone 2: `sideQuestionsWith` searches across proposals and returns the best list through the engine's selection; the scripted-reflection tests pass, including a run where the student and the reflection model are different models.
+- [x] Milestone 2: `findSideQuestionsWith` (named `sideQuestionsWith` in the original plan; see the Decision Log) searches across proposals and returns the best list through the engine's selection; the scripted-reflection tests pass, including a run where the student and the reflection model are different models. (2026-12-02: `cabal test shikumi-optimize -p SideQuestionsSearch` passes five cases; the full optimize suite passes 187.)
 - [ ] Milestone 3: the user guide, the two capability records (scoped model pinning and side-question optimization), the runnable example and the ADRs are complete, and the cross-plan acceptance gate passes.
 
 
 ## Surprises & Discoveries
 
-(None yet.)
+- 2026-12-02: The test stub cannot tell reflection requests from decision requests "by the presence of the decision state", because the router strips the state before the interpreter sees a request. It recognises a reflection request by its response schema having a `factors` property, which only `ProposeOut` has.
+- 2026-12-02: Whether the second proposal's parent is the empty list or the first list depends on which scored higher on the search examples, so the test of the second reflection request's text checks for whichever parent the report's `searchScores` say was chosen.
 
 
 ## Decision Log
@@ -87,6 +88,18 @@ The behaviour is visible in an offline example, `cabal run jitsurei-side-questio
 
 - Decision: `prettyJSON` in the proposer module renders the reflection inputs with two-space indentation; keys appear in `KeyMap` order (alphabetical), not insertion order.
   Rationale: No pretty-printing package is a dependency, and the plan forbids new ones. A dozen lines suffice.
+  Date: 2026-12-02
+
+- Decision: Name the search entry points `findSideQuestionsWith` and `findSideQuestions` instead of `sideQuestionsWith` and `sideQuestions`.
+  Rationale: `sideQuestions` is already a field of `Params` (imported by nearly every caller) and of `CheckScores`; a function of that name exported from `Shikumi.Optimize` beside `CheckScores (..)` is a conflicting export and would be ambiguous for callers. `find` pairs with `fitSideQuestionsWith`, the fixed-list optimizer.
+  Date: 2026-12-02
+
+- Decision: `SideQuestionsConfig` moves to `Shikumi.Optimize.SideQuestions.Config` (re-exported unchanged from `Shikumi.Optimize.SideQuestions`), and gains `reflectionModel`.
+  Rationale: The public module re-exports the search, and the search needs the configuration, so keeping the record in the public module would create an import cycle.
+  Date: 2026-12-02
+
+- Decision: The search splits validation examples into search and check sets with a shuffle seeded by `deterministicSeed + 1`, and draws each proposal's fit rows with seed `deterministicSeed + proposal + 2`.
+  Rationale: Distinct seeds keep the three shuffles (fit/validation, search/check, batches) independent while remaining deterministic.
   Date: 2026-12-02
 
 - Decision: Metric feedback text is not passed to the reflection model in this version.

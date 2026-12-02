@@ -70,10 +70,12 @@ library
     Shikumi.Optimize.Report
     Shikumi.Optimize.Search
     Shikumi.Optimize.SideQuestions
+    Shikumi.Optimize.SideQuestions.Config
     Shikumi.Optimize.SideQuestions.Engine
     Shikumi.Optimize.SideQuestions.Fit
     Shikumi.Optimize.SideQuestions.Propose
     Shikumi.Optimize.SideQuestions.Regression
+    Shikumi.Optimize.SideQuestions.Search
     Shikumi.Optimize.Structure
     Shikumi.Optimize.Types
 
@@ -124,6 +126,7 @@ test-suite shikumi-optimize-test
     SeedingSpec
     SideFitSpec
     SideProposeSpec
+    SideQuestionsSearchSpec
     SideQuestionsSpec
     SideRegressionSpec
     StructureSpec
