@@ -398,6 +398,16 @@ gh release create <pkg>-<new-version> \
 Verify each release page renders, then report the Hackage URLs
 (`https://hackage.haskell.org/package/<pkg>-<version>`) and GitHub release URLs to the operator.
 
+### 11. Check the Mori release record
+
+The `release` automation (`automation/release.dhall`) runs `./scripts/record-release.sh` when
+the umbrella `shikumi-<version>` tag is pushed. It records project version `<version>` in
+`mori://shinzui/shikumi`, with notes from that version's `shikumi/CHANGELOG.md` section in the
+tagged commit, plus the commit, tag and comparison link. Sibling package tags are not recorded.
+Check it with `mori registry releases shinzui/shikumi`. If the release is missing, the release is
+still out. Run `./scripts/record-release.sh shikumi-<version>` again; it is safe to repeat.
+Mori keeps recorded notes permanently, so the changelog section must hold no secret.
+
 ## Important — guardrails
 
 - **Confirm before committing.** Show the operator the computed per-package version bumps, the
