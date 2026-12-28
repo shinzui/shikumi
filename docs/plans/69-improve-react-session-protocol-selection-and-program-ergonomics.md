@@ -4,6 +4,7 @@ slug: improve-react-session-protocol-selection-and-program-ergonomics
 title: "Improve ReAct session protocol selection and program ergonomics"
 kind: exec-plan
 created_at: 2026-11-03T23:28:37Z
+intention: intention_01maxg3w55e7kstpg4eygbg4qa
 provenance:
   created_by:
     model: "gpt-6.1-sol"
@@ -36,6 +37,11 @@ provenance:
       at: 2026-12-28T03:57:20Z
       mode: "update"
       note: "Clarify protocol selection versus routing, define executable fixture and checkpoint proofs, and compare strict capability diagnostics against the existing baseline."
+    - model: "claude-opus-5-6"
+      harness: "claude-code"
+      at: 2026-12-28T04:57:34Z
+      mode: "implement"
+      note: "Implement M1-M4: pinned protocol selection, step and run results, session programs, docs and ADRs"
 ---
 
 # Improve ReAct session protocol selection and program ergonomics
@@ -58,7 +64,7 @@ The implementation scope is these three API improvements and their tests and doc
 ## Progress
 
 
-- [ ] M1: Explicit-model sessions choose the expected protocol at startup. Checkpoints retain that choice across advancement, continuation and restoration. Explicit overrides still work.
+- [x] M1: Explicit-model sessions choose the expected protocol at startup. Checkpoints retain that choice across advancement, continuation and restoration. Explicit overrides still work. Done 2026-12-27: the new automatic-selection case recorded `"prompt"` before the change and `"native"` after. All 192 package tests pass, including 9 protocol-selection and 2 policy cases.
 - [ ] M2: `SessionStep` reports one exchange, rejection, accepted final or spent limit. `SessionOutcome` reports an answer or exhaustion. Existing `advanceSession` and `runSession` callers see the same results from the shared engine.
 - [ ] M3: Both session programs return a `SessionOutcome` through `runProgram`. A compiled offline example demonstrates a validated answer and resumption after exhaustion without repeating tools.
 - [ ] M4: Guides, capability records, changelog and ADRs agree with the compiled example. Package tests, workspace build, Haddock, formatting and ADR checks pass. Capability validation meets the baseline criteria in Concrete Steps.

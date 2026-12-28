@@ -16,7 +16,7 @@ import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Vector qualified as V
-import Effectful (Eff, IOE, liftIO, runEff)
+import Effectful (Eff, IOE, liftIO, runEff, (:>))
 import Effectful.Dispatch.Dynamic (interpret)
 import Effectful.Error.Static (Error, runErrorNoCallStack, throwError)
 import Fixtures
@@ -29,6 +29,7 @@ import Shikumi.Compaction (CompactionConfig (..))
 import Shikumi.Error (ShikumiError (..))
 import Shikumi.LLM (LLM (..), complete)
 import Shikumi.LLM.Continuation qualified as C
+import Shikumi.Routing (Routing, routeLLM, runRouting, withModel)
 import Shikumi.Schema (FromModel, ToSchema, Validatable (..))
 import Shikumi.Signature (Signature, mkSignature, setInstruction)
 import Shikumi.Testing (mkTextResponse, mkToolCallResponse, mkToolCallsResponse)
@@ -63,49 +64,96 @@ firstTurn = mkToolCallsResponse [("call-A", "A", object []), ("call-B", "B", obj
 finalTurn :: B.Response
 finalTurn = mkToolCallResponse "final-1" finalToolName (toJSON expectedWeather)
 
+-- | One model request as it reached the interpreter, after any routing.
+data Request = Request {target :: B.Model, context :: B.Context, options :: B.Options}
+
+data Recorder = Recorder
+  { scriptRef :: IORef [Either ShikumiError B.Response],
+    requestsRef :: IORef [Request],
+    dispatchesRef :: IORef [Text]
+  }
+
 -- The test interpreter observes dispatch via a nested LLM operation, respecting
 -- tool bodies' rank-polymorphic effect boundary without unsafe IO in a tool.
+interpretRecorded :: (Error ShikumiError :> es, IOE :> es) => Recorder -> Eff (LLM : es) a -> Eff es a
+interpretRecorded recorder =
+  interpret
+    ( \_ -> \case
+        Complete model ctx opts -> case ctx ^. #systemPrompt of
+          Just sys | "dispatch:" `T.isPrefixOf` sys -> do
+            liftIO (modifyIORef' (dispatchesRef recorder) (<> [T.drop 9 sys]))
+            pure (mkTextResponse "done")
+          _ -> do
+            either throwError pure (C.validateRequestContinuation model ctx opts)
+            liftIO (modifyIORef' (requestsRef recorder) (<> [Request model ctx opts]))
+            next <-
+              liftIO
+                ( atomicModifyIORef'
+                    (scriptRef recorder)
+                    ( \xs -> case xs of
+                        [] -> ([], Left (ProviderFailure "unexpected model call"))
+                        x : rest -> (rest, x)
+                    )
+                )
+            either throwError pure next
+        Stream {} -> pure []
+    )
+
+withRecorder :: [Either ShikumiError B.Response] -> (Recorder -> IO a) -> IO (a, [Request], [Text])
+withRecorder script run = do
+  recorder <- Recorder <$> newIORef script <*> newIORef [] <*> newIORef []
+  result <- run recorder
+  (result,,) <$> readIORef (requestsRef recorder) <*> readIORef (dispatchesRef recorder)
+
+recordingRequests :: [Either ShikumiError B.Response] -> Eff '[LLM, Error ShikumiError, IOE] a -> IO (Either ShikumiError a, [Request], [Text])
+recordingRequests script action =
+  withRecorder script $ \recorder -> runEff . runErrorNoCallStack . interpretRecorded recorder $ action
+
 recording :: [Either ShikumiError B.Response] -> Eff '[LLM, Error ShikumiError, IOE] a -> IO (Either ShikumiError a, [B.Context], [Text])
 recording script action = do
-  scriptRef <- newIORef script
-  contexts <- newIORef []
-  dispatches <- newIORef []
-  result <-
-    runEff
-      . runErrorNoCallStack
-      . interpret
-        ( \_ -> \case
-            Complete model ctx opts -> case ctx ^. #systemPrompt of
-              Just sys | "dispatch:" `T.isPrefixOf` sys -> do
-                liftIO (modifyIORef' dispatches (<> [T.drop 9 sys]))
-                pure (mkTextResponse "done")
-              _ -> do
-                either throwError pure (C.validateRequestContinuation model ctx opts)
-                liftIO (modifyIORef' contexts (<> [ctx]))
-                next <-
-                  liftIO
-                    ( atomicModifyIORef'
-                        scriptRef
-                        ( \xs -> case xs of
-                            [] -> ([], Left (ProviderFailure "unexpected model call"))
-                            x : rest -> (rest, x)
-                        )
-                    )
-                either throwError pure next
-            Stream {} -> pure []
-        )
-      $ action
-  (result,,) <$> readIORef contexts <*> readIORef dispatches
+  (result, requests, dispatched) <- recordingRequests script action
+  pure (result, map context requests, dispatched)
+
+-- | The same recorder beneath a real router with the given ambient model.
+recordingRouted :: B.Model -> [Either ShikumiError B.Response] -> Eff '[LLM, Routing, Error ShikumiError, IOE] a -> IO (Either ShikumiError a, [Request], [Text])
+recordingRouted ambient script action =
+  withRecorder script $ \recorder ->
+    runEff . runErrorNoCallStack . runRouting ambient . interpretRecorded recorder . routeLLM $ action
 
 start :: Eff '[LLM, Error ShikumiError, IOE] ReActSession
 start = startSession weatherSignature registry cfg weatherQuestion
 
-paused :: SessionResult o -> Eff '[LLM, Error ShikumiError, IOE] ReActSession
+paused :: (Error ShikumiError :> es) => SessionResult o -> Eff es ReActSession
 paused (SessionPaused s) = pure s
 paused _ = throwError (ValidationFailure "expected paused session")
 
-restored :: ReActSession -> Eff '[LLM, Error ShikumiError, IOE] ReActSession
+restored :: (Error ShikumiError :> es) => ReActSession -> Eff es ReActSession
 restored s = either (throwError . ValidationFailure . T.pack . show) pure (decodeSession (encodeSession s))
+
+-- | Restore through stored JSON bytes, as a separate process would.
+restoredBytes :: (Error ShikumiError :> es) => ReActSession -> Eff es ReActSession
+restoredBytes s = either (throwError . ValidationFailure . T.pack) pure (eitherDecode (encode (encodeSession s)) >>= either (Left . show) Right . decodeSession)
+
+-- | Automatic selection. The shared 'cfg' forces native mode.
+auto :: ReActConfig
+auto = cfg {protocol = ProtocolAuto}
+
+-- | A complete first-party identity. 'B.mkModel' alone names the transport as
+-- its provider, which is not in the native tool table.
+firstParty :: B.Model
+firstParty = B.mkModel B.OpenAIResponses "session-test" "https://example.invalid" & #provider .~ "openai"
+
+-- | Script replies that echo the request identity, as conforming transports do.
+echoing :: B.Model -> [B.Response] -> [Either ShikumiError B.Response]
+echoing model = map (\response -> Right (response & #model .~ model))
+
+promptProposal, promptFinal :: B.Response
+promptProposal = mkTextResponse "{\"calls\":[{\"tool\":\"A\",\"args\":{}},{\"tool\":\"B\",\"args\":{}}]}"
+promptFinal = mkTextResponse "{\"calls\":[{\"tool\":\"shikumi_submit_final\",\"args\":{\"tempC\":12,\"summary\":\"mild\"}}]}"
+
+assertValidationFailure :: (Show a) => String -> Either ShikumiError a -> Assertion
+assertValidationFailure _ (Left (ValidationFailure _)) = pure ()
+assertValidationFailure label other = assertFailure (label <> ": expected ValidationFailure, got " <> show other)
 
 assertFinished :: Either ShikumiError (SessionResult WeatherResp) -> Assertion
 assertFinished (Right (SessionFinished answer _)) = answer @?= expectedWeather
@@ -121,7 +169,8 @@ tests :: TestTree
 tests =
   testGroup
     "AgentHistory"
-    [ testCase "documented continuation example" $ do
+    [ testGroup "protocol selection" protocolTests,
+      testCase "documented continuation example" $ do
         ReActSessionExample.example >>= (@?= Right ("Paris, France", 2)),
       testCase "native two-tool checkpoint resumes with exact messages and no extraction" $ do
         (answer, requests, dispatched) <- recording (map Right [firstTurn, finalTurn]) $ do
@@ -515,3 +564,115 @@ reasoningFixtures =
 
 claudeFixture :: (B.Model, B.ThinkingContent)
 claudeFixture = (B.mkModel B.AnthropicMessages "claude-test" "https://claude.example", B.ThinkingContent "" (Just "signature-bytes") False Nothing)
+
+protocolTests :: [TestTree]
+protocolTests =
+  [ testCase "an explicit first-party model starts native and stays native across restore" $ do
+      (started, startRequests, _) <- recordingRequests [] (startSessionWithModel firstParty weatherSignature registry auto weatherQuestion)
+      fmap sessionProtocol started @?= Right "native"
+      length startRequests @?= 0
+      (answer, requests, dispatched) <- recordingRequests (echoing firstParty [firstTurn, finalTurn]) $ do
+        s <- startSessionWithModel firstParty weatherSignature registry auto weatherQuestion >>= advanceSession weatherSignature registry auto >>= paused
+        copy <- restoredBytes s
+        if copy == s then pure () else throwError (ValidationFailure "round-trip differs")
+        continueSession weatherSignature registry auto weatherQuestion copy >>= advanceSession weatherSignature registry auto
+      assertFinished answer
+      dispatched @?= ["A", "B"]
+      case requests of
+        [one, two] -> do
+          mapM_ assertNative [one, two]
+          context two ^. #messages
+            @?= V.fromList
+              [ B.user (Shikumi.Adapter.toPrompt weatherQuestion),
+                B.AssistantMessage (firstTurn ^. #message),
+                toolOutputMessage (B.ToolCall "call-A" "A" (object [])) rich,
+                toolOutputMessage (B.ToolCall "call-B" "B" (object [])) rich,
+                B.user (Shikumi.Adapter.toPrompt weatherQuestion)
+              ]
+        _ -> assertFailure "wrong request count",
+    testCase "construction resolves automatic, explicit and model-free selections" $ do
+      let cli = B.mkModel B.AnthropicMessagesCli "claude-test" "https://example.invalid" & #provider .~ "claude-cli"
+          thirdParty = firstParty & #provider .~ "deepseek"
+          selected model selection = do
+            (result, requests, _) <- recording [] (startSessionWithModel model weatherSignature registry cfg {protocol = selection} weatherQuestion)
+            requests @?= []
+            pure (sessionProtocol <$> result)
+      selected firstParty ProtocolAuto >>= (@?= Right "native")
+      selected firstParty ProtocolPrompt >>= (@?= Right "prompt")
+      selected cli ProtocolAuto >>= (@?= Right "prompt")
+      selected thirdParty ProtocolAuto >>= (@?= Right "prompt")
+      selected thirdParty ProtocolNative >>= (@?= Right "native")
+      (modelFree, requests, _) <- recording [] (startSession weatherSignature registry auto weatherQuestion)
+      requests @?= []
+      fmap sessionProtocol modelFree @?= Right "prompt",
+    testCase "a stored prompt checkpoint stays prompt under automatic selection" $ do
+      let promptCfg = cfg {protocol = ProtocolPrompt}
+          thinking = B.ThinkingContent "" Nothing False (Just (B.ThinkingReplay B.OpenAIResponses "session-test" (V.singleton (object ["type" .= String "reasoning"]))))
+          -- Opaque reasoning gives the checkpoint a real protected prefix.
+          opaque = promptProposal & #message . #content .~ V.cons (B.AssistantThinking thinking) (promptProposal ^. #message . #content)
+      (answer, requests, dispatched) <- recordingRequests (echoing firstParty [opaque, promptFinal]) $ do
+        s <- startSessionWithModel firstParty weatherSignature registry promptCfg weatherQuestion >>= advanceSession weatherSignature registry promptCfg >>= paused >>= restoredBytes
+        if sessionPrefix s == Nothing then throwError (ValidationFailure "expected a protected prefix") else pure ()
+        continueSession weatherSignature registry auto weatherQuestion s >>= advanceSession weatherSignature registry auto
+      assertFinished answer
+      dispatched @?= ["A", "B"]
+      length requests @?= 2
+      mapM_ (\r -> (V.length (context r ^. #tools), options r ^. #toolChoice) @?= (0, Nothing)) requests
+      case answer of
+        Right (SessionFinished _ s) -> do
+          sessionProtocol s @?= "prompt"
+          [c ^. #id_ | Exchange _ results Nothing <- auditHistory s, (c, _) <- results] @?= ["prompt-1-1", "prompt-1-2", "prompt-2-1"]
+        _ -> pure (),
+    testCase "an explicit conflict fails before any call on advance and continuation" $
+      mapM_
+        ( \(startWith, resumeWith) -> do
+            let from = cfg {protocol = startWith}
+                to = cfg {protocol = resumeWith}
+                begin = startSessionWithModel firstParty weatherSignature registry from weatherQuestion
+            (advanced, requests, dispatched) <- recording [] (begin >>= advanceSession weatherSignature registry to)
+            assertValidationFailure "advance" advanced
+            (requests, dispatched) @?= ([], [])
+            (continued, moreRequests, moreDispatched) <- recording [] (begin >>= continueSession weatherSignature registry to weatherQuestion)
+            assertValidationFailure "continue" continued
+            (moreRequests, moreDispatched) @?= ([], [])
+        )
+        [(ProtocolNative, ProtocolPrompt), (ProtocolPrompt, ProtocolNative), (ProtocolAuto, ProtocolPrompt)],
+    testCase "forced native mode still works with a custom interpreter" $ do
+      let custom = B.mkModel (B.Custom "session-test") "custom" "https://example.invalid"
+      (answer, requests, dispatched) <- recordingRequests (echoing custom [firstTurn, finalTurn]) (startSessionWithModel custom weatherSignature registry cfg weatherQuestion >>= runSession weatherSignature registry cfg)
+      assertFinished answer
+      dispatched @?= ["A", "B"]
+      mapM_ assertNative requests,
+    testCase "a matching ambient route supplies the full model" $ do
+      let full = firstParty & #contextWindow .~ 4096
+      (answer, requests, dispatched) <- recordingRouted full (echoing full [firstTurn, finalTurn]) runAuto
+      assertFinished answer
+      dispatched @?= ["A", "B"]
+      map target requests @?= [full, full]
+      mapM_ assertNative requests,
+    testCase "a mismatched ambient route fails before any request or tool" $ do
+      (answer, requests, dispatched) <- recordingRouted otherModel (echoing firstParty [firstTurn, finalTurn]) runAuto
+      assertValidationFailure "route" answer
+      (length requests, dispatched) @?= (0, []),
+    testCase "a mismatched response model fails after one request and before any tool" $ do
+      (answer, requests, dispatched) <- recordingRouted firstParty (echoing otherModel [firstTurn]) runAuto
+      assertValidationFailure "response" answer
+      (length requests, dispatched) @?= (1, []),
+    testCase "caller-supplied withModel selects the matching model under another route" $ do
+      let full = firstParty & #contextWindow .~ 4096
+      (answer, requests, dispatched) <- recordingRouted otherModel (echoing full [firstTurn, finalTurn]) (withModel full runAuto)
+      assertFinished answer
+      dispatched @?= ["A", "B"]
+      map target requests @?= [full, full]
+  ]
+  where
+    otherModel = firstParty & #modelId .~ "another-model"
+    runAuto :: (LLM :> es, Error ShikumiError :> es) => Eff es (SessionResult WeatherResp)
+    runAuto = startSessionWithModel firstParty weatherSignature registry auto weatherQuestion >>= runSession weatherSignature registry auto
+
+assertNative :: Request -> Assertion
+assertNative request = do
+  let tools = V.toList (context request ^. #tools)
+  map (^. #name) tools @?= ["A", "B", finalToolName]
+  take 2 tools @?= V.toList (registryBaikai registry)
+  options request ^. #toolChoice @?= Just B.ToolChoiceAuto

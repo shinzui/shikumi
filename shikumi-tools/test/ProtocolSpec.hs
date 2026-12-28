@@ -69,6 +69,18 @@ tests =
         resolveProtocolKind ProtocolAuto (emptyModel & #provider .~ "deepseek" & #api .~ OpenAIChatCompletions) @?= ProtocolPrompt,
       testCase "ProtocolAuto picks native for a native-capable model" $
         resolveProtocolKind ProtocolAuto (emptyModel & #provider .~ "openai" & #api .~ OpenAIChatCompletions) @?= ProtocolNative,
+      testCase "ProtocolAuto is native for exactly the first-party HTTP hosts" $
+        mapM_
+          (\(provider, api, expected) -> resolveProtocolKind ProtocolAuto (emptyModel & #provider .~ provider & #api .~ api) @?= expected)
+          policyTable,
+      testCase "an explicit protocol overrides the policy for every model" $
+        mapM_
+          ( \(provider, api, _) -> do
+              let model = emptyModel & #provider .~ provider & #api .~ api
+              resolveProtocolKind ProtocolNative model @?= ProtocolNative
+              resolveProtocolKind ProtocolPrompt model @?= ProtocolPrompt
+          )
+          policyTable,
       testCase "native turn with two tool calls executes both in order" $ do
         let parisArgs = object ["city" .= ("Paris" :: Text), "units" .= ("c" :: Text)]
             londonArgs = object ["city" .= ("London" :: Text), "units" .= ("c" :: Text)]
@@ -94,3 +106,15 @@ tests =
               other -> assertFailure ("expected two tool-call steps followed by finish, got " <> show other)
           Left err -> assertFailure ("native multi-call run failed: " <> show err)
     ]
+
+policyTable :: [(Text, Api, ToolProtocol)]
+policyTable =
+  [ ("openai", OpenAIChatCompletions, ProtocolNative),
+    ("openai", OpenAIResponses, ProtocolNative),
+    ("anthropic", AnthropicMessages, ProtocolNative),
+    ("claude-cli", AnthropicMessagesCli, ProtocolPrompt),
+    ("codex-cli", OpenAICompletionsCli, ProtocolPrompt),
+    ("custom", Custom "custom", ProtocolPrompt),
+    ("deepseek", OpenAIChatCompletions, ProtocolPrompt),
+    ("openai", Custom "openai", ProtocolPrompt)
+  ]

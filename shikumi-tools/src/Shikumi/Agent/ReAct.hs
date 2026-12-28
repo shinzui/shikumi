@@ -360,11 +360,38 @@ data ProtocolImpl i o = ProtocolImpl
 -- because a silently-dropped native tool set (baikai does this for CLI providers)
 -- would make the loop propose tools that never execute.
 resolveProtocolKind :: ToolProtocol -> Model -> ToolProtocol
-resolveProtocolKind ProtocolNative _ = ProtocolNative
-resolveProtocolKind ProtocolPrompt _ = ProtocolPrompt
-resolveProtocolKind ProtocolAuto m
-  | nativeToolCalling m = ProtocolNative
-  | otherwise = ProtocolPrompt
+resolveProtocolKind proto m = case pinProtocol proto m of
+  PinnedNative -> ProtocolNative
+  PinnedPrompt -> ProtocolPrompt
+
+-- | A concrete protocol, never automatic. Sessions store this choice.
+data PinnedProtocol = PinnedNative | PinnedPrompt
+  deriving stock (Eq, Show)
+
+-- | Resolve a configured selection against a model. Reads the provider table.
+pinProtocol :: ToolProtocol -> Model -> PinnedProtocol
+pinProtocol ProtocolNative _ = PinnedNative
+pinProtocol ProtocolPrompt _ = PinnedPrompt
+pinProtocol ProtocolAuto m
+  | nativeToolCalling m = PinnedNative
+  | otherwise = PinnedPrompt
+
+-- | The persisted form, inverted by 'parsePinnedProtocol'.
+pinnedProtocolText :: PinnedProtocol -> Text
+pinnedProtocolText PinnedNative = "native"
+pinnedProtocolText PinnedPrompt = "prompt"
+
+parsePinnedProtocol :: Text -> Maybe PinnedProtocol
+parsePinnedProtocol "native" = Just PinnedNative
+parsePinnedProtocol "prompt" = Just PinnedPrompt
+parsePinnedProtocol _ = Nothing
+
+-- | 'ProtocolAuto' admits either pinned protocol; an explicit selection admits
+-- only its own.
+protocolAdmits :: ToolProtocol -> PinnedProtocol -> Bool
+protocolAdmits ProtocolAuto _ = True
+protocolAdmits ProtocolNative pinned = pinned == PinnedNative
+protocolAdmits ProtocolPrompt pinned = pinned == PinnedPrompt
 
 -- | Whether a model's transport executes provider-native function calling.
 -- Deliberately not "Shikumi.Adapter"'s 'Shikumi.Adapter.capabilityFor': that
@@ -381,7 +408,7 @@ nativeToolCalling m =
            ]
 
 -- | Build the concrete t'ProtocolImpl' for a model, choosing the native or prompt
--- renderers from 'resolveProtocolKind'.
+-- renderers by the same policy as 'resolveProtocolKind'.
 resolveProtocol ::
   forall i o.
   (ToPrompt i, ToSchema o, FromModel o, Validatable o) =>
@@ -390,9 +417,9 @@ resolveProtocol ::
   Signature i o ->
   ToolRegistry ->
   ProtocolImpl i o
-resolveProtocol proto m sig reg = case resolveProtocolKind proto m of
-  ProtocolNative -> nativeImpl sig reg
-  _ -> promptImpl sig reg
+resolveProtocol proto m sig reg = case pinProtocol proto m of
+  PinnedNative -> nativeImpl sig reg
+  PinnedPrompt -> promptImpl sig reg
 
 -- ---------------------------------------------------------------------------
 -- The prompt protocol
@@ -631,33 +658,43 @@ sessionToolSchemas reg =
 historyOrThrow :: (Error ShikumiError :> es) => Either H.HistoryError a -> Eff es a
 historyOrThrow = either (\(H.HistoryError t) -> throwError (ValidationFailure ("ReAct history: " <> t))) pure
 
-protocolText :: ReActConfig -> Text
-protocolText cfg = case resolveProtocolKind (protocol cfg) emptyModel of
-  ProtocolNative -> "native"
-  _ -> "prompt"
-
-checkSession :: (ToSchema o, Error ShikumiError :> es) => Signature i o -> ToolRegistry -> ReActConfig -> ReActSession -> Eff es ()
+-- | Validate a checkpoint against the caller's signature, registry and
+-- configuration, returning its pinned protocol. The stored protocol is never
+-- resolved again: automatic configuration accepts it, an explicit one must match.
+checkSession :: (ToSchema o, Error ShikumiError :> es) => Signature i o -> ToolRegistry -> ReActConfig -> ReActSession -> Eff es PinnedProtocol
 checkSession sig reg cfg s = do
   historyOrThrow (H.validateSession s)
   if finalToolName `elem` registryNames reg
     then throwError (ValidationFailure "Registry collides with shikumi_submit_final")
     else pure ()
-  if H.sessionFingerprint s == sessionIdentity sig && H.sessionTools s == sessionToolSchemas reg && H.sessionProtocol s == protocolText cfg
+  if H.sessionFingerprint s == sessionIdentity sig && H.sessionTools s == sessionToolSchemas reg
     then pure ()
-    else throwError (ValidationFailure "Incompatible ReAct checkpoint signature, tool registry, or protocol; explicitly start a new session")
+    else throwError (ValidationFailure "Incompatible ReAct checkpoint signature or tool registry; explicitly start a new session")
+  case parsePinnedProtocol (H.sessionProtocol s) of
+    Just pinned | protocolAdmits (protocol cfg) pinned -> pure pinned
+    _ -> throwError (ValidationFailure ("Incompatible ReAct checkpoint protocol: the session is pinned to " <> H.sessionProtocol s <> "; resume with ProtocolAuto or the same protocol, or explicitly start a new session"))
 
--- | Start without making a model call. Auto resolves as in the legacy API.
-startSession :: (ToPrompt i, ToSchema o, Error ShikumiError :> es) => Signature i o -> ToolRegistry -> ReActConfig -> i -> Eff es ReActSession
-startSession sig reg cfg input = do
-  s <- historyOrThrow (H.newSession (protocolText cfg) (sessionIdentity sig) (sessionToolSchemas reg) (toPrompt input))
-  checkSession sig reg cfg s
+-- | Create and check a session whose protocol is already resolved.
+startPinned :: (ToPrompt i, ToSchema o, Error ShikumiError :> es) => PinnedProtocol -> Signature i o -> ToolRegistry -> ReActConfig -> i -> Eff es ReActSession
+startPinned pinned sig reg cfg input = do
+  s <- historyOrThrow (H.newSession (pinnedProtocolText pinned) (sessionIdentity sig) (sessionToolSchemas reg) (toPrompt input))
+  _ <- checkSession sig reg cfg s
   pure s
 
--- | Bind a requested target before the first call. Use a router to supply
--- credentials and model capabilities; checkpoints retain only public identity.
+-- | Start without making a model call. The model is unknown here, so
+-- 'ProtocolAuto' selects the prompt protocol, as in the legacy API. Use
+-- 'startSessionWithModel' to select from a known model.
+startSession :: (ToPrompt i, ToSchema o, Error ShikumiError :> es) => Signature i o -> ToolRegistry -> ReActConfig -> i -> Eff es ReActSession
+startSession sig reg cfg = startPinned (pinProtocol (protocol cfg) emptyModel) sig reg cfg
+
+-- | Bind a requested target before the first call, without making one.
+-- 'ProtocolAuto' resolves against this model, and the checkpoint keeps the
+-- resolved protocol for its whole life. The session does not route: use a router
+-- to supply credentials and model capabilities; checkpoints retain only public
+-- identity, and a different routed model is rejected before any call.
 startSessionWithModel :: (ToPrompt i, ToSchema o, Error ShikumiError :> es) => Model -> Signature i o -> ToolRegistry -> ReActConfig -> i -> Eff es ReActSession
 startSessionWithModel model sig reg cfg input = do
-  s <- startSession sig reg cfg input
+  s <- startPinned (pinProtocol (protocol cfg) model) sig reg cfg input
   case C.requestOrigin model of
     Nothing -> throwError (ValidationFailure "Explicit session model needs a provider, API, model and credential-free endpoint")
     Just origin -> pure (H.bindSessionOrigin (Just origin) s)
@@ -666,76 +703,80 @@ startSessionWithModel model sig reg cfg input = do
 -- This never dispatches old exchanges. Use 'runSession' or 'advanceSession' next.
 continueSession :: (ToPrompt i, ToSchema o, Error ShikumiError :> es) => Signature i o -> ToolRegistry -> ReActConfig -> i -> ReActSession -> Eff es ReActSession
 continueSession sig reg cfg input s = do
-  checkSession sig reg cfg s
+  _ <- checkSession sig reg cfg s
   historyOrThrow (H.appendUser (toPrompt input) s)
 
 -- | Make at most one proposal (plus one bounded context retry and summaries).
 -- All calls in an accepted proposal are completed sequentially before returning.
 advanceSession :: forall i o es. (ToSchema o, FromModel o, Validatable o, LLM :> es, Error ShikumiError :> es) => Signature i o -> ToolRegistry -> ReActConfig -> ReActSession -> Eff es (SessionResult o)
 advanceSession sig reg cfg original = do
-  checkSession sig reg cfg original
+  pinned <- checkSession sig reg cfg original
   if H.sessionFinished original
     then throwError (ValidationFailure "Finished session requires a new user turn before advancing")
     else
       if H.sessionIterations original >= max 0 (maxIters cfg)
         then pure (SessionPaused original)
-        else do
-          (requestedSession, resp) <- requestRecover original
-          let resolved = C.requestOrigin (resp ^. #model)
-              s = H.bindSessionOrigin resolved requestedSession
-          let payload = resp ^. #message
-              reject reason = SessionPaused . seal <$> historyOrThrow (H.appendExchange payload [] (Just reason) False s)
-          if payload ^. #stopReason == B.ErrorReason
-            then throwError $ case resp ^. #errorInfo of
-              Just err -> fromBaikaiError err
-              Nothing -> ProviderFailure (maybe "Model response failed" id (payload ^. #errorMessage))
-            else pure ()
-          -- A conforming response echoes the resolved request identity. Never
-          -- bless old unknown opaque history using a newly selected target.
-          case H.sessionOrigin requestedSession of
-            Just expected | resolved /= Just expected -> throwError (ValidationFailure "ReAct response request identity differs from session target")
-            _ -> pure ()
-          case resolved of
-            Just _ -> either throwError pure (C.validateReplayOrigin (resp ^. #model) [B.AssistantMessage payload])
-            Nothing -> pure ()
-          case parseCalls s resp of
-            Left reason -> reject reason
-            Right calls -> case H.validateCalls (priorIds s) calls of
-              Left (H.HistoryError reason) -> reject reason
-              Right ()
-                | null calls -> reject "Submit a tool call or shikumi_submit_final with the answer arguments."
-                | any ((== finalToolName) . (^. #name)) calls -> case calls of
-                    [call] -> case fromModelChecked (call ^. #arguments) of
-                      Left err -> reject ("Invalid final submission: " <> T.pack (show err))
-                      Right answer -> do
-                        finished <- historyOrThrow (H.appendExchange payload [(call, textToolOutput "Final submission accepted.")] Nothing True s)
-                        pure (SessionFinished answer (seal finished))
-                    _ -> reject "Final submission cannot be mixed with other calls."
-                | otherwise -> do
-                    outputs <-
-                      traverse
-                        ( \call -> do
-                            output <- runToolCallOutput reg call
-                            pure (call, either (\err -> ToolOutput (B.toolResultErrorText (renderToolError err)) Nothing []) id output)
-                        )
-                        calls
-                    next <- historyOrThrow (H.appendExchange payload outputs Nothing False s)
-                    compacted <-
-                      if usageExceedsWindow (compaction cfg) (resp ^. #model) (payload ^. #usage)
-                        then if H.compactionSafe (boundary next) next then forceCompact (seal next) else pure (seal next)
-                        else pure (seal next)
-                    pure (SessionPaused compacted)
+        else exchange pinned sig reg cfg original
+
+-- | One proposal and its results, for a checked session with budget remaining.
+exchange :: forall i o es. (ToSchema o, FromModel o, Validatable o, LLM :> es, Error ShikumiError :> es) => PinnedProtocol -> Signature i o -> ToolRegistry -> ReActConfig -> ReActSession -> Eff es (SessionResult o)
+exchange pinned sig reg cfg original = do
+  (requestedSession, resp) <- requestRecover original
+  let resolved = C.requestOrigin (resp ^. #model)
+      s = H.bindSessionOrigin resolved requestedSession
+  let payload = resp ^. #message
+      reject reason = SessionPaused . seal <$> historyOrThrow (H.appendExchange payload [] (Just reason) False s)
+  if payload ^. #stopReason == B.ErrorReason
+    then throwError $ case resp ^. #errorInfo of
+      Just err -> fromBaikaiError err
+      Nothing -> ProviderFailure (maybe "Model response failed" id (payload ^. #errorMessage))
+    else pure ()
+  -- A conforming response echoes the resolved request identity. Never
+  -- bless old unknown opaque history using a newly selected target.
+  case H.sessionOrigin requestedSession of
+    Just expected | resolved /= Just expected -> throwError (ValidationFailure "ReAct response request identity differs from session target")
+    _ -> pure ()
+  case resolved of
+    Just _ -> either throwError pure (C.validateReplayOrigin (resp ^. #model) [B.AssistantMessage payload])
+    Nothing -> pure ()
+  case parseCalls s resp of
+    Left reason -> reject reason
+    Right calls -> case H.validateCalls (priorIds s) calls of
+      Left (H.HistoryError reason) -> reject reason
+      Right ()
+        | null calls -> reject "Submit a tool call or shikumi_submit_final with the answer arguments."
+        | any ((== finalToolName) . (^. #name)) calls -> case calls of
+            [call] -> case fromModelChecked (call ^. #arguments) of
+              Left err -> reject ("Invalid final submission: " <> T.pack (show err))
+              Right answer -> do
+                finished <- historyOrThrow (H.appendExchange payload [(call, textToolOutput "Final submission accepted.")] Nothing True s)
+                pure (SessionFinished answer (seal finished))
+            _ -> reject "Final submission cannot be mixed with other calls."
+        | otherwise -> do
+            outputs <-
+              traverse
+                ( \call -> do
+                    output <- runToolCallOutput reg call
+                    pure (call, either (\err -> ToolOutput (B.toolResultErrorText (renderToolError err)) Nothing []) id output)
+                )
+                calls
+            next <- historyOrThrow (H.appendExchange payload outputs Nothing False s)
+            compacted <-
+              if usageExceedsWindow (compaction cfg) (resp ^. #model) (payload ^. #usage)
+                then if H.compactionSafe (boundary next) next then forceCompact (seal next) else pure (seal next)
+                else pure (seal next)
+            pure (SessionPaused compacted)
   where
     priorIds s = [c ^. #id_ | H.Exchange _ results Nothing <- H.auditHistory s, (c, _) <- results]
+    native = pinned == PinnedNative
     parseCalls s resp
-      | H.sessionProtocol s == "native" = Right (toolCallsOf resp)
+      | native = Right (toolCallsOf resp)
       | not (null (toolCallsOf resp)) = Left "Prompt protocol requires JSON text, not native tool calls."
       | otherwise = do
           actions <- either (\(H.HistoryError t) -> Left t) Right (H.parsePromptActions (responseText resp))
           pure [B.ToolCall ("prompt-" <> T.pack (show (H.sessionTurns s + 1)) <> "-" <> T.pack (show n)) name args | (n, (name, args)) <- zip [1 :: Int ..] actions]
     requestContext s =
-      let native = H.sessionProtocol s == "native"
-          finalTool = B.emptyTool & #name .~ finalToolName & #description .~ "Submit the final validated answer, alone." & #parameters .~ toSchema (Proxy @o)
+      let finalTool = B.emptyTool & #name .~ finalToolName & #description .~ "Submit the final validated answer, alone." & #parameters .~ toSchema (Proxy @o)
           sys =
             getInstruction sig
               <> "\nSubmit your final answer using shikumi_submit_final alone. Its arguments must match: "
@@ -747,7 +788,7 @@ advanceSession sig reg cfg original = do
     request s = do
       let ctx = requestContext s
           model = maybe emptyModel C.originModel (H.sessionOrigin s)
-          opts = C.stampContinuation (H.sessionOrigin s) (H.sessionPrefix s) (emptyOptions & #toolChoice .~ (if H.sessionProtocol s == "native" then Just ToolChoiceAuto else Nothing))
+          opts = C.stampContinuation (H.sessionOrigin s) (H.sessionPrefix s) (emptyOptions & #toolChoice .~ (if native then Just ToolChoiceAuto else Nothing))
       -- Unknown opaque checkpoints fail even for custom interpreters. Resolved
       -- target checks also run after routing and at built-in boundaries.
       if C.hasOpaqueContinuation (H.promptMessages s) && H.sessionOrigin s == Nothing
