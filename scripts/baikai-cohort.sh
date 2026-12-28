@@ -4,25 +4,42 @@
 # Sourced by baikai-bump-needed.sh (the reaction's idempotency check) and by
 # upgrade-baikai.sh (the reaction's action). Not executable on its own.
 #
-# Modelled on kioku's script of the same name, with two differences that matter.
-# Kioku pins its cohort with caret bounds in one cabal file; Shikumi pins the
-# same cohort with `>=lower && <upper` range bounds spread across a dozen
-# package cabal files, in both library and test-suite stanzas. So a bound here
-# is read as a set across every file -- a divergence between them is a finding,
-# not something to paper over -- and written to all of them at once.
-
-COHORT_PACKAGES=(
-  baikai
-  baikai-claude
-  baikai-effectful
-  baikai-openai
-)
+# Modelled on kioku's script of the same name, with one difference that matters:
+# Shikumi pins the cohort across a dozen package cabal files, in both library
+# and test-suite stanzas. So a bound here is read as a set across every file --
+# a divergence between them is a finding, not something to paper over -- and
+# written to all of them at once.
 
 # Every package cabal file in the repo. Set once, at source time, from the
 # checkout rather than from a hand-maintained list: shikumi gains packages, and
 # a list that goes stale would silently leave a package pinned to the old
 # cohort while everything else moved.
 mapfile -t CABAL_FILES < <(find . -mindepth 2 -maxdepth 2 -name '*.cabal' -not -path './dist-newstyle/*' | sort)
+
+# Every dependency line that names a Baikai package, as "<pkg> <constraint>",
+# with "-" for a line that leaves the bound to another stanza. Both comma styles
+# are read (`, baikai >=1 && <2` and `baikai >=1 && <2,`), because which one the
+# cabal files use is the formatter's choice and has changed before.
+cohort_dependencies() {
+  awk '
+    /^[ \t]*,?[ \t]*baikai(-[a-z0-9]+)*[ \t]*(,[ \t]*)?$/ ||
+    /^[ \t]*,?[ \t]*baikai(-[a-z0-9]+)*[ \t]*[<>=^]/ {
+      line = $0
+      sub(/^[ \t]*,?[ \t]*/, "", line)
+      sub(/[ \t]*,?[ \t]*$/, "", line)
+      match(line, /^baikai(-[a-z0-9]+)*/)
+      pkg = substr(line, 1, RLENGTH)
+      constraint = substr(line, RLENGTH + 1)
+      sub(/^[ \t]+/, "", constraint)
+      print pkg, (constraint == "" ? "-" : constraint)
+    }
+  ' "${CABAL_FILES[@]}"
+}
+
+# The cohort is whatever the cabal files depend on, for the same reason
+# CABAL_FILES is discovered: a hand-kept list missed baikai-mcp and
+# baikai-typesafe when shikumi started using them.
+mapfile -t COHORT_PACKAGES < <(cohort_dependencies | awk '{ print $1 }' | sort -u)
 
 # The version Hackage currently prefers, i.e. the newest non-deprecated release.
 # Prints nothing and fails if Hackage cannot be reached or returns nothing
@@ -56,12 +73,27 @@ pvp_next_major() {
 # distinct values found across every cabal file. One value is printed; two or
 # more is a divergence and fails, because a single rewrite cannot be correct
 # for both and choosing one silently would hide a deliberate exception.
+#
+# Two bound shapes are understood, `>=lower && <upper` and `^>=lower`. Any other
+# constraint fails too: set_cabal_bound could not rewrite it, and skipping it
+# would leave one stanza behind on the old cohort.
 cabal_bound() {
-  local pkg=$1 found
-  found=$(awk -v pkg="$pkg" '
-    $1 == "," && $2 == pkg && $3 ~ /^>=/ { sub(/^>=/, "", $3); print $3 }
-  ' "${CABAL_FILES[@]}" | sort -u)
+  local pkg=$1 constraints odd found
+  constraints=$(cohort_dependencies | awk -v pkg="$pkg" '
+    $1 == pkg && $2 != "-" { sub(/^[^ ]+ /, ""); print }
+  ')
 
+  odd=$(printf '%s\n' "$constraints" | awk '
+    NF && !/^>=[ \t]*[0-9.]+[ \t]*&&[ \t]*<[ \t]*[0-9.]+$/ && !/^\^>=[ \t]*[0-9.]+$/
+  ' | sort -u)
+  if [[ -n $odd ]]; then
+    echo "${pkg} has a constraint this script cannot rewrite: ${odd//$'\n'/, }" >&2
+    return 1
+  fi
+
+  found=$(printf '%s\n' "$constraints" | awk '
+    NF { sub(/^\^?>=[ \t]*/, ""); sub(/[ \t]*&&.*$/, ""); print }
+  ' | sort -u)
   if [[ -z $found ]]; then
     return 1
   fi
@@ -72,26 +104,34 @@ cabal_bound() {
   printf '%s' "$found"
 }
 
-# Rewrite every `>=lower && <upper` pair for one package across every cabal
-# file. The lower bound becomes the exact version verified against, and the
-# upper bound the next PVP major, so the pin says what was actually tested.
-# Column alignment is not preserved -- `>=0.5` and `>=0.6.0.0` are different
-# widths -- so callers must run `nix fmt` before committing; cabal-fmt owns
-# that alignment and the pre-commit hook enforces it.
+# Rewrite every bound for one package across every cabal file, keeping its shape
+# (range or caret) and the line's own commas and indentation. The lower bound
+# becomes the exact version verified against, and a range's upper bound the next
+# PVP major, so the pin says what was actually tested.
 set_cabal_bound() {
   local pkg=$1 version=$2 upper file tmp
   upper=$(pvp_next_major "$version")
   for file in "${CABAL_FILES[@]}"; do
     tmp=$(mktemp) || return 1
-    awk -v pkg="$pkg" -v lower=">=$version" -v upper="<$upper" '
-      $1 == "," && $2 == pkg && $3 ~ /^>=/ && $4 == "&&" && $5 ~ /^</ {
-        match($0, /^[ \t]*/)
-        printf "%s, %s %s && %s\n", substr($0, 1, RLENGTH), pkg, lower, upper
-        next
+    awk -v pkg="$pkg" -v version="$version" -v upper="$upper" '
+      match($0, "^[ \t]*,?[ \t]*" pkg "[ \t]*") {
+        head = substr($0, 1, RLENGTH)
+        rest = substr($0, RLENGTH + 1)
+        bound = ""
+        if (match(rest, /^>=[ \t]*[0-9.]+[ \t]*&&[ \t]*<[ \t]*[0-9.]+/))
+          bound = ">=" version " && <" upper
+        else if (match(rest, /^\^>=[ \t]*[0-9.]+/))
+          bound = "^>=" version
+        if (bound != "") {
+          print head bound substr(rest, RLENGTH + 1)
+          next
+        }
       }
       { print }
     ' "$file" > "$tmp" || { rm -f "$tmp"; return 1; }
-    mv "$tmp" "$file"
+    # Copied into place, not moved: mktemp's 0600 mode would come along.
+    cat "$tmp" > "$file" || { rm -f "$tmp"; return 1; }
+    rm -f "$tmp"
   done
 }
 
@@ -117,12 +157,17 @@ version_gt() {
 # Emit "<pkg> <current> <latest>" for each cohort member that has a strictly
 # newer release on Hackage than this repo pins. Returns non-zero if any Hackage
 # lookup or bound read failed, so a network blip can never read as "nothing to
-# do".
+# do". Finding no cohort packages at all is a failure for the same reason: it
+# means the cabal files are laid out in a way this script does not understand.
 cohort_advances() {
   local pkg current latest failed=0
+  if [[ ${#COHORT_PACKAGES[@]} -eq 0 ]]; then
+    echo "found no baikai dependency in this repo's cabal files" >&2
+    return 1
+  fi
   for pkg in "${COHORT_PACKAGES[@]}"; do
     if ! current=$(cabal_bound "$pkg") || [[ -z $current ]]; then
-      echo "cannot read a >= bound for ${pkg} from this repo's cabal files" >&2
+      echo "cannot read a single bound for ${pkg} from this repo's cabal files" >&2
       failed=1
       continue
     fi

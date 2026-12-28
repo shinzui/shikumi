@@ -73,7 +73,7 @@ while read -r pkg current latest; do
     restore
     exit 1
   fi
-  moves+="- \`${pkg} >=${latest} && <$(pvp_next_major "$latest")\` (was >=${current})
+  moves+="- \`${pkg}\` ${current} -> ${latest}
 "
 done <<< "$advances"
 moves=${moves%$'\n'}
@@ -83,12 +83,8 @@ if git diff --quiet -- "${CABAL_FILES[@]}"; then
   exit 1
 fi
 
-# cabal-fmt aligns the version column off the widest entry in each stanza, and
-# `>=0.5` and `>=0.6.0.0` are different widths, so the rewrite above leaves the
-# columns wrong on purpose and lets the formatter that owns them fix it. Doing
-# this before the build, not before the commit: the pre-commit hook runs the
-# same formatter and would otherwise reject a commit at the very end of a long
-# verified run.
+# The pre-commit hook runs this same formatter, and would otherwise reject the
+# commit at the very end of a long verified run.
 log "formatting"
 if ! nix fmt >/dev/null 2>&1; then
   log "nix fmt failed -- restoring; the commit hook would have rejected this anyway"
