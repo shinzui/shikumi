@@ -67,7 +67,7 @@ The implementation scope is these three API improvements and their tests and doc
 - [x] M1: Explicit-model sessions choose the expected protocol at startup. Checkpoints retain that choice across advancement, continuation and restoration. Explicit overrides still work. Done 2026-12-27: the new automatic-selection case recorded `"prompt"` before the change and `"native"` after. All 192 package tests pass, including 9 protocol-selection and 2 policy cases.
 - [x] M2: `SessionStep` reports one exchange, rejection, accepted final or spent limit. `SessionOutcome` reports an answer or exhaustion. Existing `advanceSession` and `runSession` callers see the same results from the shared engine. Done 2026-12-27: 10 new result cases cover all four step results, both run outcomes, zero and negative limits, and agreement with the existing operations on identical scripts. All 202 package tests pass with no existing expectation edited.
 - [x] M3: Both session programs return a `SessionOutcome` through `runProgram`. A compiled offline example demonstrates a validated answer and resumption after exhaustion without repeating tools. Done 2026-12-27: 8 program cases pass, including the documented program and budget-extension examples. Both use exactly two proposal requests and run each tool once. All 210 package tests pass and `cabal build all` succeeds.
-- [ ] M4: Guides, capability records, changelog and ADRs agree with the compiled example. Package tests, workspace build, Haddock, formatting and ADR checks pass. Capability validation meets the baseline criteria in Concrete Steps.
+- [x] M4: Guides, capability records, changelog and ADRs agree with the compiled example. Package tests, workspace build, Haddock, formatting and ADR checks pass. Capability validation meets the baseline criteria in Concrete Steps. Done 2026-12-27: the guide embeds the compiled example verbatim, and CAP-18, CAP-29, ADR-6, ADR-14 and the changelog are updated. Haddock, formatting, ADR and capability profile and log checks pass. The strict capability run reports the same 49 missing-`reviews` diagnostics as before the edits (empty diff).
 
 Review baseline on 2026-12-27 at `1579bba` — all 181 existing `shikumi-tools` tests passed, including 32 AgentHistory and 7 Protocol tests. Start M1 with the explicit-model automatic selection case below. The existing tests pass even though that path selects prompt.
 
@@ -113,7 +113,13 @@ Review baseline on 2026-12-27 at `1579bba` — all 181 existing `shikumi-tools` 
 ## Outcomes & Retrospective
 
 
-(To be filled during and after implementation.)
+Completed 2026-12-27. All three improvements are in `Shikumi.Agent.ReAct`. A session started with an explicit first-party model selects native tools under automatic configuration and keeps that protocol across restore. `SessionStep` and `SessionOutcome` report one step and one run. `reactSession` and `reactSessionWithModel` run a session through `runProgram`. The combined example returns `Answer "Paris, France"` in two exchanges with no extraction call. With one iteration it returns a checkpoint that finishes under a larger limit without repeating either tool.
+
+The package suite grew from 181 to 210 tests, all passing, and no existing expectation changed. The interfaces match the plan. The one behavior change for existing callers is the intended one: `startSessionWithModel` with `ProtocolAuto` now starts native for first-party hosts, and the changelog says how to keep the prompt protocol. The error for a conflicting protocol is now separate from the signature and registry error and names the pinned protocol.
+
+CAP-29 had cited `shikumi-tools/test/SessionSpec.hs`, the unrelated code-execution suite, as session evidence. It now cites the AgentHistory and Responses integration suites. The 49 strict-mode capability diagnostics for missing `reviews` remain and predate this plan. No live provider was called, and the change is unreleased.
+
+Durable decisions went to ADR-6 (protocol pinned at construction, result types limited to reachable cases, routing owned by the caller) and ADR-14 (automatic selection reads the provider table only for an explicit model). No friction entries were recorded under this plan.
 
 
 ## Context and Orientation

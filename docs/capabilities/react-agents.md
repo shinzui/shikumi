@@ -45,13 +45,18 @@ sharing the same execution and error-handling logic.
 Longer runs can compact older steps using provider-reported context usage while
 keeping recent steps verbatim, and can retry once after a recognized context
 overflow. The loop consumes the [CAP-17 typed tool registry](typed-tools.md), is
-represented as a [CAP-2 Program](composable-program-values.md), chooses its wire
-protocol through [CAP-3 adapter capability
-detection](structured-output-adapters.md), and runs model turns under the
-[CAP-4 runtime](resilient-runtime-routing.md).
+represented as a [CAP-2 Program](composable-program-values.md), decodes its extracted
+answer with [CAP-3 structured output](structured-output-adapters.md), and runs model
+turns under the [CAP-4 runtime](resilient-runtime-routing.md).
+
+Tool protocol selection is separate from CAP-3's schema capability, because CLI
+providers enforce schemas but drop tools. These programs do not know the routed model
+when they are built, so automatic selection uses the prompt protocol; native function
+calling is an explicit setting.
 
 Running an agent as an explicit, checkpointable session that can be stored and
-resumed in another process is a later addition — see
+resumed in another process, with a protocol selected from an explicit model, is a
+later addition — see
 [CAP-29 resumable ReAct sessions with versioned checkpoints](resumable-react-sessions.md).
 
 ## Limits

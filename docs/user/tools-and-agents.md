@@ -283,10 +283,15 @@ defaultReActConfig = ReActConfig
   { maxIters = 6, protocol = ProtocolAuto, compaction = defaultCompactionConfig }
 ```
 
-`ProtocolAuto` resolves per model via the same `capabilityFor` used by the adapters: a model
-with native function-calling uses the native protocol; everything else falls back to a
-prompt-based action grammar parsed from the model's text. The loop body is identical under
-either — only the rendering/parsing differs (the `ProtocolImpl` seam).
+`react` and `reactWithTrajectory` are built before the routed model is known, so
+`ProtocolAuto` always selects the prompt protocol for them: an action grammar parsed from
+the model's text. Set `ProtocolNative` to use the provider's function calling. The loop body
+is identical under either — only the rendering/parsing differs (the `ProtocolImpl` seam).
+
+`ProtocolAuto` can select native calling when a [session](resumable-react-sessions.md#protocols-validation-and-call-accounting)
+starts with an explicit model. That choice reads a table of first-party HTTP hosts. It does
+not use the adapters' `capabilityFor`, which answers whether a provider enforces an output
+schema: CLI providers enforce schemas but drop tools.
 
 ### Working-context compaction
 
@@ -422,9 +427,17 @@ configured/unconfigured `web_search` paths.
 
 ## Resumable sessions
 
-For rich results, native message history, checkpoint persistence, and typed final
-submission without extraction, see [Resumable ReAct sessions](resumable-react-sessions.md).
-The legacy APIs described above retain their existing behavior.
+```haskell
+reactSession          :: (…same…) => Signature i o -> ToolRegistry -> ReActConfig -> Program i (SessionOutcome o)
+reactSessionWithModel :: (…same…) => Model -> Signature i o -> ToolRegistry -> ReActConfig -> Program i (SessionOutcome o)
+```
+
+These programs run a resumable session. The model submits the typed answer through a final
+tool call, so there is no extraction call, and running out of iterations returns a checkpoint
+you can continue. Use `advanceSessionStep` to take one exchange at a time. For these, rich
+results, native message history and checkpoint persistence, see
+[Resumable ReAct sessions](resumable-react-sessions.md). `react` and `reactWithTrajectory`
+keep their separate extraction call and return a best-effort answer at the limit.
 
 ## Experimental large-context sessions
 

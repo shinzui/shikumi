@@ -5,7 +5,7 @@ description: Derive native-schema routing from Baikai's declared structured-outp
 docId: ADR-14
 status: Accepted
 date: 2026-09-30
-timestamp: 2026-11-03T04:40:49Z
+timestamp: 2026-12-28T05:03:06Z
 generated:
   by: agent:anthropic/claude-opus-5-5
   at: 2026-09-30T17:00:00Z
@@ -40,7 +40,12 @@ the fallback. Shikumi does not consult a registry's `ApiProvider.structuredOutpu
 `capabilityFor` stays a pure function of `Model`.
 
 Provider-native tool calling is a separate capability. `Shikumi.Agent.ReAct` owns a private
-first-party table for it and never reuses `capabilityFor`.
+first-party table for it and never reuses `capabilityFor`. `ProtocolAuto` reads that table
+only when a session starts with an explicit model. Legacy ReAct and model-free sessions cannot
+see the routed model from their effect row, so they fall back to the prompt protocol, which
+works on every transport. A session keeps the selected protocol for its lifetime
+([ADR-6](0006-preserve-completed-react-exchanges-in-versioned-sessions.md)), so a change to
+the table affects only new sessions.
 
 The fallback guide adds a compact `JSON shape:` line for object and array output fields.
 Scalar fields render exactly as before, so scalar-only prompts and their cache keys stay

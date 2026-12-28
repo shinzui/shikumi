@@ -1,5 +1,11 @@
 # Bundle Update Log
 
+## 2026-12-28
+
+* **Update**: ADR-14: automatic tool-protocol selection reads the first-party table only for sessions started with an explicit model; legacy and model-free sessions fall back to prompt.
+
+* **Update**: ADR-6: pin a session's tool protocol at construction, keep one engine with result types that hold only reachable cases, and leave model routing to the caller.
+
 ## 2026-12-02
 
 * **Update**: ADR-19 records the side-question reflection search rule (best-mean parent, every new cleaned list measured on search examples, ties to fewer questions then the earliest) and the treatment of proposed text as untrusted input. ADR-5 points to it for the reflection search's place in the shared session.

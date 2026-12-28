@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Added
+
+- `reactSession` and `reactSessionWithModel` run a resumable ReAct session as an
+  ordinary `Program`. They return a `SessionOutcome`: `SessionAnswered` with the
+  validated answer, or `SessionExhausted` with a resumable checkpoint.
+- `advanceSessionStep` reports what one step did as a `SessionStep`:
+  `ExchangeCompleted`, `ProposalRejected` with its correction,
+  `IterationLimitReached` or `FinalAccepted`. `runSessionOutcome` runs a checkpoint
+  to a `SessionOutcome`. `stepCheckpoint` and `outcomeCheckpoint` give the checkpoint
+  to save in every case. `advanceSession` and `runSession` keep their results.
+
+### Changed
+
+- `startSessionWithModel` resolves `ProtocolAuto` against its model, so a new session
+  for `openai` over Chat Completions or Responses, or `anthropic` over Messages, uses
+  native tool calls instead of the prompt protocol. Set `ProtocolPrompt` to keep the
+  prompt protocol. `startSession`, `react` and `reactWithTrajectory` are unchanged.
+- `ProtocolAuto` accepts the protocol stored in a checkpoint and never converts it. An
+  explicit protocol that differs from the stored one still fails before any call.
+
 ## 0.5.0.0 — 2026-11-30
 
 ### Added

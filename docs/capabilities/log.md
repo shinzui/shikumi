@@ -1,5 +1,8 @@
 # Bundle Update Log
 
+## 2026-12-28
+* **Update**: Refine CAP-29 for the unreleased `shikumi-tools` changes: protocol selection from an explicit model, step and run results, and session programs; replace its evidence that named the unrelated code-execution session suite. Correct CAP-18, which said adapter schema capability chooses the tool protocol. No new capability IDs, and `since` values stay fixed.
+
 ## 2026-12-02
 * **Added**: CAP-48 for scoped model pinning (`withModel`) in the unreleased `shikumi` 0.6.0.0, built on CAP-4's ambient routing, and CAP-49 for side-question optimization in the unreleased `shikumi-optimize` 0.5.0.0. CAP-49 requires CAP-41, CAP-40 and CAP-48.
 

@@ -140,8 +140,10 @@ work tools cover filesystem operations, shell commands, and web access.
 
 For multi-turn applications, the ReAct session API lets you start a session,
 advance one assistant exchange, save a versioned checkpoint, and append a later
-user turn. Sessions support rich tool outputs and validated typed final
-submissions. Applications supply tool implementations when restoring a checkpoint.
+user turn. `reactSessionWithModel` runs a whole session as an ordinary program: it
+chooses native or prompt tool calls from the model and returns a validated answer,
+or a resumable checkpoint when it runs out of iterations. Applications supply tool
+implementations when restoring a checkpoint.
 
 Long ReAct and CodeAct runs can compact older working context while retaining a
 recent tail. Reasoning-continuation guards check compatibility when history is

@@ -23,11 +23,14 @@ evidence:
     resource: shikumi-tools/test/AgentHistorySpec.hs
     proves: Sessions append completed exchanges, validate tool calls, encode and decode as version-2 checkpoints while still reading version 1, and reject malformed or inconsistent histories.
   - kind: test
-    resource: shikumi-tools/test/SessionSpec.hs
-    proves: startSession, advanceSession, continueSession and runSession preserve original native call IDs, validate the final submission, and reject a continuation whose origin does not match.
+    resource: shikumi-tools/test/AgentHistorySpec.hs
+    proves: An explicit first-party model selects native tools under automatic configuration, checkpoints keep their protocol across restore, conflicting protocols and mismatched routes fail before any request or tool, and step and run results report every way a session can stop.
+  - kind: test
+    resource: shikumi-tools/test/ResponsesIntegrationSpec.hs
+    proves: Routed sessions preserve original native call IDs and reasoning items through checkpoint bytes, validate the final submission, and reject a continuation whose routed model or API does not match.
   - kind: example
     resource: shikumi-tools/test/ReActSessionExample.hs
-    proves: A runnable end-to-end session starts, checkpoints, restores, and completes against a stub provider.
+    proves: Runnable sessions checkpoint, restore and complete against a scripted model, including a session program that answers in two exchanges and one that resumes after exhausting its iteration limit without repeating tools.
   - kind: guide
     resource: docs/user/resumable-react-sessions.md
     proves: Documents session construction, checkpoint versioning, compaction safety, and restart-from-summary for consumers.
@@ -39,7 +42,15 @@ Where [CAP-18 native and prompt-protocol ReAct agents](react-agents.md) runs an
 agent loop to completion inside one call, this capability exposes the loop's
 state as an explicit `ReActSession` value. A consumer starts a session, advances
 it one exchange at a time, encodes it to JSON, stores it, and continues it in a
-different process.
+different process. `reactSession` and `reactSessionWithModel` package the same run as
+a [CAP-2 Program](composable-program-values.md).
+
+A session fixes its tool protocol when it starts. Given an explicit model, automatic
+configuration selects native tool calls for first-party HTTP hosts and the prompt
+protocol elsewhere. The checkpoint keeps that choice. `advanceSessionStep` reports a
+completed exchange, a rejected proposal, a spent iteration limit or an accepted answer;
+`runSessionOutcome` and the programs report an answer or exhaustion. Each result carries
+the checkpoint to save.
 
 Checkpoints are versioned. This release writes version 2 — the reasoning-safe
 format — while still reading version 1, so an existing stored checkpoint keeps
@@ -62,6 +73,10 @@ continuation is not available.
 - Registries and handler closures stay caller-owned. A checkpoint stores history
   and identity, not the tools; restoring a session means supplying the same
   registry again.
+- Without an explicit model, automatic configuration selects the prompt protocol, even
+  inside a routing scope.
+- A session does not route its calls. The caller's router must supply the model the
+  session was started with.
 - Compaction is refused, not forced, when reasoning state makes it unsafe. A
   session that cannot be compacted may need a summary restart instead.
 - Version 2 is written and versions 1 and 2 are read; older readers cannot read

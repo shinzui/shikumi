@@ -5,7 +5,7 @@ description: Keep rich tool results and full assistant exchanges in validated ch
 docId: ADR-6
 status: Accepted
 date: 2026-09-06
-timestamp: 2026-09-08T17:47:40Z
+timestamp: 2026-12-28T05:03:06Z
 generated:
   by: process:codex
   at: 2026-09-07T04:26:19Z
@@ -45,11 +45,29 @@ the full audit remains available and serializable.
 Session operations in `Shikumi.Agent.ReAct` use a reserved final-submission tool,
 with `FromModel` decoding and `Validatable` checks. A valid final needs no extraction
 call. Legacy APIs retain their existing extraction and trajectory behavior.
-Compatibility uses exact instruction, input-field metadata, output schema,
-resolved protocol, and ordered registry name/schema/description values rather
-than a lossy hash. Signature demonstrations are unused by both ReAct paths.
-Changed registries require an explicit new session; bodies and live connections
-are caller-owned and never serialized. Body identity cannot be checked by schema.
+Compatibility uses exact instruction, input-field metadata, output schema, and
+ordered registry name/schema/description values rather than a lossy hash.
+Signature demonstrations are unused by both ReAct paths. Changed registries
+require an explicit new session; bodies and live connections are caller-owned and
+never serialized. Body identity cannot be checked by schema.
+
+A session's tool protocol is resolved once, at construction, and stored in the
+checkpoint. Automatic configuration accepts the stored protocol; an explicit
+selection must equal it. Never renegotiate existing history: do not derive a
+protocol from an old origin, promote a prompt checkpoint to native, or rewrite
+assistant messages. [ADR-14](0014-separate-schema-enforcement-from-tool-calling-capability.md)
+owns which models are native.
+
+One engine produces every session result, and each operation's result type holds
+only its reachable cases. A step returns `SessionStep`; a run and the session
+programs return `SessionOutcome`, whose only nonterminal case is exhaustion. Add a
+future stop reason as a new `SessionOutcome` constructor, so exhaustive matches are
+flagged, not as a field on an existing one. `SessionResult` and its operations stay
+as projections. Results describe one invocation and are never serialized, so they
+need no checkpoint field or version. Session programs do not install a model scope:
+the caller owns routing ([ADR-20](0020-pin-a-model-for-a-scope-beneath-ambient-routing.md)),
+because an implicit scope would hide a mismatched route and redirect calls made by
+tools and summaries.
 
 A returned checkpoint contains all results of its accepted assistant turn.
 Continuation appends input without dispatching old calls. Context-window recovery
@@ -65,8 +83,9 @@ API keys; credential-shaped endpoints remain unknown. Response model identity
 is the echoed request, not provider attestation. Responses replay scope must
 match that request identity before tool dispatch. Version-1 histories decode
 with unknown origin; opaque legacy histories require an explicit restart.
-An explicit-model constructor establishes a requested identity, while the runtime
-supplies credentials and compatibility settings outside persistence.
+An explicit-model constructor establishes a requested identity and selects the
+protocol from it, while the runtime supplies credentials and compatibility
+settings outside persistence.
 
 `Shikumi.LLM.Continuation` owns pure, idempotent validation and reserved private
 metadata. Routing validates after selecting/translating the target. Memoization
