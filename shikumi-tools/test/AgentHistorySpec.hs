@@ -21,7 +21,7 @@ import Effectful.Dispatch.Dynamic (interpret)
 import Effectful.Error.Static (Error, runErrorNoCallStack, throwError)
 import Fixtures
 import GHC.Generics (Generic)
-import ReActSessionExample qualified
+import ReActSessionExample qualified as Example
 import Shikumi.Adapter qualified
 import Shikumi.Agent.History
 import Shikumi.Agent.ReAct
@@ -29,6 +29,7 @@ import Shikumi.Compaction (CompactionConfig (..))
 import Shikumi.Error (ShikumiError (..))
 import Shikumi.LLM (LLM (..), complete)
 import Shikumi.LLM.Continuation qualified as C
+import Shikumi.Program (Program (FMap), ProgramShape (..), programShape, runProgram)
 import Shikumi.Routing (Routing, routeLLM, runRouting, withModel)
 import Shikumi.Schema (FromModel, ToSchema, Validatable (..))
 import Shikumi.Signature (Signature, mkSignature, setInstruction)
@@ -171,8 +172,9 @@ tests =
     "AgentHistory"
     [ testGroup "protocol selection" protocolTests,
       testGroup "step and run results" resultTests,
+      testGroup "session programs" programTests,
       testCase "documented continuation example" $ do
-        ReActSessionExample.example >>= (@?= Right ("Paris, France", 2)),
+        Example.example >>= (@?= Right ("Paris, France", 2)),
       testCase "native two-tool checkpoint resumes with exact messages and no extraction" $ do
         (answer, requests, dispatched) <- recording (map Right [firstTurn, finalTurn]) $ do
           s <- start >>= advanceSession weatherSignature registry cfg >>= paused
@@ -671,6 +673,99 @@ protocolTests =
     runAuto :: (LLM :> es, Error ShikumiError :> es) => Eff es (SessionResult WeatherResp)
     runAuto = startSessionWithModel firstParty weatherSignature registry auto weatherQuestion >>= runSession weatherSignature registry auto
 
+programTests :: [TestTree]
+programTests =
+  [ testCase "documented program example answers in two exchanges with no extraction" $ do
+      run <- Example.programExample
+      answeredWith (Example.Answer "Paris, France") (2, 2) run
+      Example.dispatched run @?= ["city", "country"]
+      (length (Example.requests run), Example.unused run) @?= (2, 0)
+      case Example.requests run of
+        [_, second] -> do
+          map (^. #name) (V.toList (second ^. #tools)) @?= ["city", "country", finalToolName]
+          [p ^. #toolCallId | B.ToolResultMessage p <- V.toList (second ^. #messages)] @?= ["call-A", "call-B"]
+        _ -> assertFailure "wrong request count",
+    testCase "the program equals a direct start and run on an identical script" $ do
+      viaProgram <- Example.programExample
+      direct <- Example.scripted Example.cityScript $ startCity defaultReActConfig >>= runSessionOutcome Example.signature Example.cities defaultReActConfig
+      Example.result viaProgram @?= Example.result direct
+      Example.requests viaProgram @?= Example.requests direct
+      Example.dispatched viaProgram @?= Example.dispatched direct,
+    testCase "an exhausted program returns a checkpoint holding both tool results" $ do
+      run <- Example.scripted Example.cityScript (runProgram (Example.program limited) Example.cityQuestion)
+      (Example.dispatched run, Example.unused run) @?= (["city", "country"], 1)
+      case Example.result run of
+        Right (SessionExhausted s) -> do
+          counters s @?= (1, 1)
+          [map ((^. #id_) . fst) results | Exchange _ results Nothing <- auditHistory s] @?= [["call-A", "call-B"]]
+        other -> assertFailure (show other),
+    testCase "documented budget extension finishes without repeating tools" $ do
+      uninterrupted <- Example.programExample
+      run <- Example.extendedExample
+      answeredWith (Example.Answer "Paris, France") (2, 2) run
+      Example.dispatched run @?= ["city", "country"]
+      (Example.requests run, Example.unused run) @?= (Example.requests uninterrupted, 0),
+    testCase "continuing an exhausted checkpoint resets the per-turn budget" $ do
+      run <- Example.scripted Example.cityScript $ do
+        outcome <- runProgram (Example.program limited) Example.cityQuestion
+        saved <- Example.restore (outcomeCheckpoint outcome)
+        resumed <- continueSession Example.signature Example.cities limited (Example.Question "Answer now.") saved
+        (counters resumed,) <$> runSessionOutcome Example.signature Example.cities limited resumed
+      Example.dispatched run @?= ["city", "country"]
+      case Example.result run of
+        Right (before, SessionAnswered answer s) -> do
+          answer @?= Example.Answer "Paris, France"
+          (before, counters s) @?= ((1, 0), (2, 1))
+        other -> assertFailure (show other),
+    testCase "mapping a program changes only the accepted answer" $ do
+      let render (Example.Answer text) = T.toUpper text
+          mapped limits = FMap (fmap render) (Example.program limits)
+          runMapped limits = Example.result <$> Example.scripted Example.cityScript (runProgram (mapped limits) Example.cityQuestion)
+          runPlain limits = Example.result <$> Example.scripted Example.cityScript (runProgram (Example.program limits) Example.cityQuestion)
+      programShape (Example.program limited) @?= ShapeEmbed
+      programShape (mapped limited) @?= ShapeFMap ShapeEmbed
+      answered <- runMapped defaultReActConfig
+      plainAnswered <- runPlain defaultReActConfig
+      answered @?= fmap (fmap render) plainAnswered
+      case answered of
+        Right (SessionAnswered text _) -> text @?= "PARIS, FRANCE"
+        other -> assertFailure (show other)
+      exhausted <- runMapped limited
+      plainExhausted <- runPlain limited
+      fmap outcomeCheckpoint exhausted @?= fmap outcomeCheckpoint plainExhausted
+      case exhausted of
+        Right (SessionExhausted _) -> pure ()
+        other -> assertFailure (show other),
+    testCase "the model-free program uses the prompt protocol" $ do
+      (outcome, requests, dispatched) <- recordingRequests (map Right [promptProposal, promptFinal]) (runProgram (reactSession weatherSignature registry auto) weatherQuestion)
+      assertAnswered outcome
+      dispatched @?= ["A", "B"]
+      map (\r -> (V.length (context r ^. #tools), options r ^. #toolChoice)) requests @?= [(0, Nothing), (0, Nothing)],
+    testCase "the explicit program follows the caller's route" $ do
+      let explicit = reactSessionWithModel firstParty weatherSignature registry auto
+          other = firstParty & #modelId .~ "another-model"
+          script = echoing firstParty [firstTurn, finalTurn]
+      (matching, requests, dispatched) <- recordingRouted firstParty script (runProgram explicit weatherQuestion)
+      assertAnswered matching
+      (length requests, dispatched) @?= (2, ["A", "B"])
+      mapM_ assertNative requests
+      (mismatched, none, noTools) <- recordingRouted other script (runProgram explicit weatherQuestion)
+      assertValidationFailure "route" mismatched
+      (length none, noTools) @?= (0, [])
+      (pinned, pinnedRequests, _) <- recordingRouted other script (withModel firstParty (runProgram explicit weatherQuestion))
+      assertAnswered pinned
+      map target pinnedRequests @?= [firstParty, firstParty]
+  ]
+  where
+    limited = defaultReActConfig {maxIters = 1}
+    startCity config = startSessionWithModel Example.model Example.signature Example.cities config Example.cityQuestion
+    counters s = (sessionTurns s, sessionIterations s)
+    answeredWith expected counts run = case Example.result run of
+      Right (SessionAnswered answer s) -> (answer, counters s) @?= (expected, counts)
+      other -> assertFailure (show other)
+    assertAnswered (Right (SessionAnswered answer _)) = answer @?= expectedWeather
+    assertAnswered other = assertFailure (show other)
+
 resultTests :: [TestTree]
 resultTests =
   [ testCase "an ordinary exchange completes and records every tool result" $ do
@@ -786,7 +881,7 @@ resultTests =
     testCase "paused-or-finished operations agree with the detailed ones" $ do
       let rejected = mkTextResponse "just text"
           both script limited old new = do
-            one@(_, _, _) <- recording (map Right script) (start >>= old limited)
+            one <- recording (map Right script) (start >>= old limited)
             two <- recording (map Right script) (start >>= new limited)
             one @?= two
           stepped limited s = coarseStep <$> advanceSessionStep weatherSignature registry limited s

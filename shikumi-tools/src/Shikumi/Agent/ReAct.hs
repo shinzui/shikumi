@@ -7,18 +7,27 @@
 -- emits a short thought and either selects a tool with arguments or declares it is
 -- finished. The runtime executes the selected tool (via "Shikumi.Tool"), records the
 -- result as an /observation/, and asks the model again — until the model finishes or
--- a @maxIters@ bound is hit. A final /extract/ step turns the finished
--- t'Trajectory' into the typed output the caller wanted.
+-- a @maxIters@ bound is hit. There are two ways to get the typed answer:
 --
--- The whole loop is wrapped in 'Shikumi.Program.Embed', so @react@ is an ordinary
--- @t'Program' i o@: it runs under 'Shikumi.Program.runProgram' (the body needs only
+-- * 'react' and 'reactWithTrajectory' run to completion, then make a separate
+--   /extract/ call that turns the finished t'Trajectory' into the output.
+-- * Sessions let the model submit the answer through a final tool call, with no
+--   extraction. Their state is a checkpoint that can be saved and resumed.
+--   'reactSession' and 'reactSessionWithModel' run one as a program,
+--   'runSessionOutcome' runs a checkpoint, and 'advanceSessionStep' takes one step.
+--
+-- Each agent is wrapped in 'Shikumi.Program.Embed', so it is an ordinary
+-- t'Program': it runs under 'Shikumi.Program.runProgram' (the body needs only
 -- @LLM@ + @Error ShikumiError@, integration point #4's exact row), is structurally
 -- inspectable, and composes with every other shikumi program and combinator.
 --
 -- Two tool /protocols/ are supported behind one internal interface ([ProtocolImpl]("Shikumi.Agent.ReAct#t:ProtocolImpl")),
 -- selected by a 'ToolProtocol' value ('ProtocolAuto' resolves per model from a
 -- tool-calling table of first-party HTTP hosts, kept separate from
--- "Shikumi.Adapter"'s schema-only 'Shikumi.Adapter.capabilityFor'): a provider-native function-calling path
+-- "Shikumi.Adapter"'s schema-only 'Shikumi.Adapter.capabilityFor'). Only
+-- 'startSessionWithModel' and 'reactSessionWithModel' know their model; the other
+-- entry points resolve 'ProtocolAuto' to the prompt protocol. The protocols are
+-- a provider-native function-calling path
 -- (baikai @Context.tools@ + @Options.toolChoice@, parsing @AssistantToolCall@ blocks)
 -- and a prompt-based fallback that renders an explicit action grammar and parses the
 -- model's text. The loop body is protocol-agnostic.
@@ -53,6 +62,10 @@ module Shikumi.Agent.ReAct
     SessionOutcome (..),
     outcomeCheckpoint,
     runSessionOutcome,
+
+    -- ** Sessions as programs
+    reactSession,
+    reactSessionWithModel,
 
     -- ** Paused-or-finished projections
     SessionResult (..),
@@ -906,6 +919,34 @@ runSessionOutcome sig reg cfg s =
     ProposalRejected _ next -> runSessionOutcome sig reg cfg next
     IterationLimitReached next -> pure (SessionExhausted next)
     FinalAccepted answer next -> pure (SessionAnswered answer next)
+
+-- | A session as an ordinary t'Program': 'startSession' followed by
+-- 'runSessionOutcome'. The answer comes from an accepted final submission, with
+-- no separate extraction call. Exhaustion returns normally with a resumable
+-- checkpoint. @FMap (fmap f)@ transforms only the answer. As the model is
+-- unknown at construction, 'ProtocolAuto' selects the prompt protocol.
+reactSession ::
+  (ToPrompt i, ToSchema o, FromModel o, Validatable o) =>
+  Signature i o ->
+  ToolRegistry ->
+  ReActConfig ->
+  Program i (SessionOutcome o)
+reactSession sig reg cfg =
+  embed (\input -> startSession sig reg cfg input >>= runSessionOutcome sig reg cfg)
+
+-- | 'reactSession' for a known model, as 'startSessionWithModel' starts it: the
+-- model selects the protocol and becomes the expected request identity. The
+-- program does not route its own calls. Run it under a router for the same model,
+-- or wrap it in 'Shikumi.Routing.withModel' when the ambient model differs.
+reactSessionWithModel ::
+  (ToPrompt i, ToSchema o, FromModel o, Validatable o) =>
+  Model ->
+  Signature i o ->
+  ToolRegistry ->
+  ReActConfig ->
+  Program i (SessionOutcome o)
+reactSessionWithModel model sig reg cfg =
+  embed (\input -> startSessionWithModel model sig reg cfg input >>= runSessionOutcome sig reg cfg)
 
 -- | 'advanceSessionStep', reporting every nonterminal step as 'SessionPaused'.
 advanceSession :: (ToSchema o, FromModel o, Validatable o, LLM :> es, Error ShikumiError :> es) => Signature i o -> ToolRegistry -> ReActConfig -> ReActSession -> Eff es (SessionResult o)
