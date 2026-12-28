@@ -2,8 +2,11 @@
 
 ## Unreleased
 
+## 0.1.1.0 — 2026-12-27
+
 ### Changed
 
+- Require `shikumi ^>=0.6.0.0`, `shikumi-optimize ^>=0.5.0.0` and the matching sibling releases.
 - Upgrade `mori://shinzui/baikai/packages/baikai` to `>=0.12.0.0 && <0.13`.
 
 ## 0.1.0.0 — 2026-11-23

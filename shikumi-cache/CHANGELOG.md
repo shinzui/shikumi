@@ -2,8 +2,11 @@
 
 ## Unreleased
 
+## 0.2.2.0 — 2026-12-27
+
 ### Changed
 
+- Require `shikumi ^>=0.6.0.0`.
 - Upgrade `mori://shinzui/baikai/packages/baikai` to `>=0.12.0.0 && <0.13`.
 - Cache keys change for models that carry Anthropic Messages or OpenAI Responses
   compatibility settings, because Baikai added fields to both. Their cached entries

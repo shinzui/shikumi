@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.0.0 — 2026-12-27
+
 ### Added
 
 - `reactSession` and `reactSessionWithModel` run a resumable ReAct session as an
@@ -15,6 +17,7 @@
 
 ### Changed
 
+- Require `shikumi ^>=0.6.0.0`.
 - `startSessionWithModel` resolves `ProtocolAuto` against its model, so a new session
   for `openai` over Chat Completions or Responses, or `anthropic` over Messages, uses
   native tool calls instead of the prompt protocol. Set `ProtocolPrompt` to keep the

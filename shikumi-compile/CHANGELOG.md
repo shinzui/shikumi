@@ -2,8 +2,11 @@
 
 ## Unreleased
 
+## 0.2.3.0 — 2026-12-27
+
 ### Changed
 
+- Require `shikumi ^>=0.6.0.0`.
 - Upgrade `mori://shinzui/baikai/packages/baikai` to `>=0.12.0.0 && <0.13`.
 
 ## 0.2.2.1 — 2026-11-23

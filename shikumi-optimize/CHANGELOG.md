@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.0.0 — 2026-12-27
+
 ### Added
 
 - Add `Shikumi.Optimize.SideQuestions`: `fitSideQuestionsWith` and `fitSideQuestions`
@@ -26,6 +28,7 @@
 
 ### Changed
 
+- Require `shikumi ^>=0.6.0.0` and the matching sibling releases.
 - Upgrade `mori://shinzui/baikai/packages/baikai` to `>=0.12.0.0 && <0.13`.
 
 ## 0.4.0.0 — 2026-11-23

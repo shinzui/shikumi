@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.0.0 — 2026-12-27
+
 ### Added
 
 - Add `Shikumi.Decision.Side`: yes/no side questions asked in a decision node's
@@ -16,10 +18,13 @@
   that model and passed through by `routeLLM`; unmarked requests are routed as
   before.
 
-### Changed
+### Breaking
 
 - `renderEvidenceRequest` takes the node's side questions. `Params` has two more
   fields; construct it from `emptyParams` with record updates.
+
+### Changed
+
 - Upgrade `mori://shinzui/baikai/packages/baikai` to `>=0.12.0.0 && <0.13`.
 - Upgrade `mori://shinzui/baikai/packages/baikai-claude` to `>=0.8.0.0 && <0.9`.
 - Upgrade `mori://shinzui/baikai/packages/baikai-effectful` to `>=0.5.0.2 && <0.6`.

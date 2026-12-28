@@ -1,6 +1,9 @@
 # Bundle Update Log
 
 ## 2026-12-28
+* **Update**: First releases of CAP-48 in `shikumi` 0.6.0.0 and CAP-49 in `shikumi-optimize` 0.5.0.0. The CAP-29 session changes ship in `shikumi-tools` 0.6.0.0.
+* **Update**: Record two limits of the Baikai 0.12 upgrade. CAP-8 hits clear the per-invocation tool report, and CAP-7 attempts do not vary by temperature on Claude models.
+* **No catalog change**: The other packages release for new dependency bounds only. New Claude and GPT models, policy inputs and asynchronous tool results belong to `mori://shinzui/baikai`; Shikumi's agent loops do not run asynchronous tools.
 * **Update**: Refine CAP-29 for the unreleased `shikumi-tools` changes: protocol selection from an explicit model, step and run results, and session programs; replace its evidence that named the unrelated code-execution session suite. Correct CAP-18, which said adapter schema capability chooses the tool protocol. No new capability IDs, and `since` values stay fixed.
 
 ## 2026-12-02

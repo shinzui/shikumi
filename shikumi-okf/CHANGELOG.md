@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.3.0 — 2026-12-27
+
+### Changed
+
+- Require `shikumi ^>=0.6.0.0`.
+
 ## 0.2.2.0 — 2026-11-02
 
 ### Changed
