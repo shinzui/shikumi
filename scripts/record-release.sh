@@ -234,6 +234,8 @@ backfill() {
   done 3< "$work/plan"
 }
 
+# A Nix shell without git points Apple's /usr/bin/git at an SDK that has none.
+git --version > /dev/null 2>&1 || unset DEVELOPER_DIR
 cd "$(git rev-parse --show-toplevel)"
 [ -n "$project" ] || die 'set project at the top of this script'
 "$mori" registry release note --help > /dev/null 2>&1 || die 'this mori cannot attach release notes; upgrade it'
