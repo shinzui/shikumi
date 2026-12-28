@@ -37,12 +37,26 @@ module Shikumi.Agent.ReAct
     -- * Building agents
     react,
     reactWithTrajectory,
-    SessionResult (..),
+
+    -- * Sessions
     finalToolName,
     startSession,
     startSessionWithModel,
-    advanceSession,
     continueSession,
+
+    -- ** One step
+    SessionStep (..),
+    stepCheckpoint,
+    advanceSessionStep,
+
+    -- ** A whole run
+    SessionOutcome (..),
+    outcomeCheckpoint,
+    runSessionOutcome,
+
+    -- ** Paused-or-finished projections
+    SessionResult (..),
+    advanceSession,
     runSession,
 
     -- * The protocol seam
@@ -633,7 +647,49 @@ encodeText = decodeUtf8 . LBS.toStrict . encode
 -- Completed-turn sessions (the legacy loop above retains its extraction call)
 -- ---------------------------------------------------------------------------
 
--- | A pause always contains complete exchanges, including all dispatched results.
+-- | What one 'advanceSessionStep' did. 'stepCheckpoint' projects the
+-- checkpoint that every constructor carries.
+data SessionStep o
+  = -- | An ordinary proposal was accepted and all of its tool results are
+    -- recorded, including recoverable tool errors. The task is not finished.
+    ExchangeCompleted !ReActSession
+  | -- | The response was rejected before any tool ran. The text is the
+    -- correction stored in audit history and sent with the next request.
+    ProposalRejected !Text !ReActSession
+  | -- | The per-user-turn budget was already spent. Nothing was called and
+    -- the checkpoint is returned unchanged.
+    IterationLimitReached !ReActSession
+  | -- | A final submission decoded and passed validation.
+    FinalAccepted !o !ReActSession
+  deriving stock (Eq, Show, Functor, Foldable, Traversable)
+
+-- | Where one 'runSessionOutcome' stopped. 'outcomeCheckpoint' projects the
+-- checkpoint that every constructor carries.
+data SessionOutcome o
+  = -- | A final submission was accepted.
+    SessionAnswered !o !ReActSession
+  | -- | The per-user-turn iteration limit was spent before a final
+    -- submission. The checkpoint is complete and resumable.
+    SessionExhausted !ReActSession
+  deriving stock (Eq, Show, Functor, Foldable, Traversable)
+
+-- | The checkpoint to persist, whatever the step did.
+stepCheckpoint :: SessionStep o -> ReActSession
+stepCheckpoint = \case
+  ExchangeCompleted s -> s
+  ProposalRejected _ s -> s
+  IterationLimitReached s -> s
+  FinalAccepted _ s -> s
+
+-- | The checkpoint to persist, wherever the run stopped.
+outcomeCheckpoint :: SessionOutcome o -> ReActSession
+outcomeCheckpoint = \case
+  SessionAnswered _ s -> s
+  SessionExhausted s -> s
+
+-- | The coarser result of 'advanceSession' and 'runSession'. A pause always
+-- contains complete exchanges, including all dispatched results. Use
+-- t'SessionStep' or t'SessionOutcome' to learn why a session paused.
 data SessionResult o = SessionPaused ReActSession | SessionFinished o ReActSession
   deriving stock (Eq, Show)
 
@@ -706,26 +762,38 @@ continueSession sig reg cfg input s = do
   _ <- checkSession sig reg cfg s
   historyOrThrow (H.appendUser (toPrompt input) s)
 
--- | Make at most one proposal (plus one bounded context retry and summaries).
--- All calls in an accepted proposal are completed sequentially before returning.
-advanceSession :: forall i o es. (ToSchema o, FromModel o, Validatable o, LLM :> es, Error ShikumiError :> es) => Signature i o -> ToolRegistry -> ReActConfig -> ReActSession -> Eff es (SessionResult o)
-advanceSession sig reg cfg original = do
+-- | Make at most one proposal (plus one bounded context retry and summaries)
+-- and report what it did. All calls in an accepted proposal are completed
+-- sequentially before returning. The step that spends the last iteration still
+-- reports its own exchange or rejection; only a step requested after that
+-- returns 'IterationLimitReached'. Advancing a finished session is an error
+-- until 'continueSession' appends a user turn. Provider and infrastructure
+-- failures are thrown, never reported as a step.
+advanceSessionStep ::
+  forall i o es.
+  (ToSchema o, FromModel o, Validatable o, LLM :> es, Error ShikumiError :> es) =>
+  Signature i o ->
+  ToolRegistry ->
+  ReActConfig ->
+  ReActSession ->
+  Eff es (SessionStep o)
+advanceSessionStep sig reg cfg original = do
   pinned <- checkSession sig reg cfg original
   if H.sessionFinished original
     then throwError (ValidationFailure "Finished session requires a new user turn before advancing")
     else
       if H.sessionIterations original >= max 0 (maxIters cfg)
-        then pure (SessionPaused original)
+        then pure (IterationLimitReached original)
         else exchange pinned sig reg cfg original
 
 -- | One proposal and its results, for a checked session with budget remaining.
-exchange :: forall i o es. (ToSchema o, FromModel o, Validatable o, LLM :> es, Error ShikumiError :> es) => PinnedProtocol -> Signature i o -> ToolRegistry -> ReActConfig -> ReActSession -> Eff es (SessionResult o)
+exchange :: forall i o es. (ToSchema o, FromModel o, Validatable o, LLM :> es, Error ShikumiError :> es) => PinnedProtocol -> Signature i o -> ToolRegistry -> ReActConfig -> ReActSession -> Eff es (SessionStep o)
 exchange pinned sig reg cfg original = do
   (requestedSession, resp) <- requestRecover original
   let resolved = C.requestOrigin (resp ^. #model)
       s = H.bindSessionOrigin resolved requestedSession
   let payload = resp ^. #message
-      reject reason = SessionPaused . seal <$> historyOrThrow (H.appendExchange payload [] (Just reason) False s)
+      reject reason = ProposalRejected reason . seal <$> historyOrThrow (H.appendExchange payload [] (Just reason) False s)
   if payload ^. #stopReason == B.ErrorReason
     then throwError $ case resp ^. #errorInfo of
       Just err -> fromBaikaiError err
@@ -750,7 +818,7 @@ exchange pinned sig reg cfg original = do
               Left err -> reject ("Invalid final submission: " <> T.pack (show err))
               Right answer -> do
                 finished <- historyOrThrow (H.appendExchange payload [(call, textToolOutput "Final submission accepted.")] Nothing True s)
-                pure (SessionFinished answer (seal finished))
+                pure (FinalAccepted answer (seal finished))
             _ -> reject "Final submission cannot be mixed with other calls."
         | otherwise -> do
             outputs <-
@@ -765,7 +833,7 @@ exchange pinned sig reg cfg original = do
               if usageExceedsWindow (compaction cfg) (resp ^. #model) (payload ^. #usage)
                 then if H.compactionSafe (boundary next) next then forceCompact (seal next) else pure (seal next)
                 else pure (seal next)
-            pure (SessionPaused compacted)
+            pure (ExchangeCompleted compacted)
   where
     priorIds s = [c ^. #id_ | H.Exchange _ results Nothing <- H.auditHistory s, (c, _) <- results]
     native = pinned == PinnedNative
@@ -821,10 +889,40 @@ exchange pinned sig reg cfg original = do
             t : _ -> seal <$> historyOrThrow (H.compactSession through t s)
             [] -> pure s
 
--- | Advance until validated final submission or the per-user-turn iteration limit.
+-- | Advance until a final submission is accepted or the per-user-turn iteration
+-- limit is spent. Exchanges and rejections along the way stay in the audit
+-- history. Raising 'maxIters' and running an exhausted checkpoint again
+-- continues without repeating any tool.
+runSessionOutcome ::
+  (ToSchema o, FromModel o, Validatable o, LLM :> es, Error ShikumiError :> es) =>
+  Signature i o ->
+  ToolRegistry ->
+  ReActConfig ->
+  ReActSession ->
+  Eff es (SessionOutcome o)
+runSessionOutcome sig reg cfg s =
+  advanceSessionStep sig reg cfg s >>= \case
+    ExchangeCompleted next -> runSessionOutcome sig reg cfg next
+    ProposalRejected _ next -> runSessionOutcome sig reg cfg next
+    IterationLimitReached next -> pure (SessionExhausted next)
+    FinalAccepted answer next -> pure (SessionAnswered answer next)
+
+-- | 'advanceSessionStep', reporting every nonterminal step as 'SessionPaused'.
+advanceSession :: (ToSchema o, FromModel o, Validatable o, LLM :> es, Error ShikumiError :> es) => Signature i o -> ToolRegistry -> ReActConfig -> ReActSession -> Eff es (SessionResult o)
+advanceSession sig reg cfg s = stepResult <$> advanceSessionStep sig reg cfg s
+
+-- | 'runSessionOutcome', reporting an exhausted run as 'SessionPaused'.
 runSession :: (ToSchema o, FromModel o, Validatable o, LLM :> es, Error ShikumiError :> es) => Signature i o -> ToolRegistry -> ReActConfig -> ReActSession -> Eff es (SessionResult o)
-runSession sig reg cfg s = do
-  result <- advanceSession sig reg cfg s
-  case result of
-    SessionPaused next | H.sessionIterations next < max 0 (maxIters cfg) -> runSession sig reg cfg next
-    _ -> pure result
+runSession sig reg cfg s = outcomeResult <$> runSessionOutcome sig reg cfg s
+
+stepResult :: SessionStep o -> SessionResult o
+stepResult = \case
+  ExchangeCompleted s -> SessionPaused s
+  ProposalRejected _ s -> SessionPaused s
+  IterationLimitReached s -> SessionPaused s
+  FinalAccepted answer s -> SessionFinished answer s
+
+outcomeResult :: SessionOutcome o -> SessionResult o
+outcomeResult = \case
+  SessionAnswered answer s -> SessionFinished answer s
+  SessionExhausted s -> SessionPaused s

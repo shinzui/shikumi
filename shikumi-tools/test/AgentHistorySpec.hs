@@ -170,6 +170,7 @@ tests =
   testGroup
     "AgentHistory"
     [ testGroup "protocol selection" protocolTests,
+      testGroup "step and run results" resultTests,
       testCase "documented continuation example" $ do
         ReActSessionExample.example >>= (@?= Right ("Paris, France", 2)),
       testCase "native two-tool checkpoint resumes with exact messages and no extraction" $ do
@@ -669,6 +670,161 @@ protocolTests =
     otherModel = firstParty & #modelId .~ "another-model"
     runAuto :: (LLM :> es, Error ShikumiError :> es) => Eff es (SessionResult WeatherResp)
     runAuto = startSessionWithModel firstParty weatherSignature registry auto weatherQuestion >>= runSession weatherSignature registry auto
+
+resultTests :: [TestTree]
+resultTests =
+  [ testCase "an ordinary exchange completes and records every tool result" $ do
+      (result, requests, dispatched) <- step cfg [Right firstTurn]
+      case result of
+        Right (before, reported@(ExchangeCompleted s)) -> do
+          stepCheckpoint reported @?= s
+          counters s @?= (1, 1)
+          length (auditHistory s) @?= length (auditHistory before) + 1
+        other -> assertFailure (show other)
+      (length requests, dispatched) @?= (1, ["A", "B"]),
+    testCase "a recoverable tool error still completes the exchange" $ do
+      (result, _, _) <- step cfg [Right (mkToolCallResponse "unknown-id" "unknown-tool" (object []))]
+      case result of
+        Right (_, ExchangeCompleted s) -> case reverse (auditHistory s) of
+          Exchange _ [(_, output)] Nothing : _ -> Shikumi.Tool.Output.result output ^. #isError @?= True
+          other -> assertFailure (show other)
+        other -> assertFailure (show other),
+    testCase "every rejection reports the audited correction and dispatches nothing" $
+      mapM_
+        ( \(label, using, response) -> do
+            (result, requests, dispatched) <- recording [Right response, Right finalTurn] $ do
+              s <- startSession weatherSignature registry using weatherQuestion
+              first <- advanceSessionStep weatherSignature registry using s
+              _ <- requestAgain using (stepCheckpoint first)
+              pure first
+            dispatched @?= []
+            case result of
+              Right reported@(ProposalRejected reason s) -> do
+                stepCheckpoint reported @?= s
+                counters s @?= (1, 1)
+                case reverse (auditHistory s) of
+                  Exchange payload [] correction : _ -> (payload, correction) @?= (response ^. #message, Just reason)
+                  other -> assertFailure (label <> ": " <> show other)
+                case requests of
+                  [_, second] -> do
+                    assertBool (label <> ": rejected message stays out") (B.AssistantMessage (response ^. #message) `notElem` V.toList (second ^. #messages))
+                    V.last (second ^. #messages) @?= B.user ("Protocol correction: " <> reason)
+                  _ -> assertFailure (label <> ": wrong request count")
+              other -> assertFailure (label <> ": " <> show other)
+        )
+        [ ("invalid final", cfg, mkToolCallResponse "bad-final" finalToolName (object [])),
+          ("duplicate IDs", cfg, mkToolCallsResponse [("same", "A", object []), ("same", "B", object [])]),
+          ("no calls", cfg, mkTextResponse "just text"),
+          ("mixed final", cfg, mkToolCallsResponse [("a", "A", object []), ("f", finalToolName, toJSON expectedWeather)]),
+          ("malformed prompt JSON", cfg {protocol = ProtocolPrompt}, mkTextResponse "not json")
+        ],
+    testCase "a valid final is accepted once and needs a user turn to advance again" $ do
+      (result, requests, dispatched) <- recording [Right finalTurn] $ do
+        s <- start
+        advanceSessionStep weatherSignature registry cfg s
+      case result of
+        Right reported@(FinalAccepted answer s) -> do
+          answer @?= expectedWeather
+          stepCheckpoint reported @?= s
+          sessionFinished s @?= True
+          -- The finished check precedes the budget check.
+          mapM_
+            ( \limit -> do
+                (again, more, _) <- recording [] (advanceSessionStep weatherSignature registry cfg {maxIters = limit} s)
+                assertValidationFailure "finished" again
+                more @?= []
+            )
+            [6, 0, -1]
+        other -> assertFailure (show other)
+      (length requests, dispatched) @?= (1, []),
+    testCase "a zero or negative limit returns the original checkpoint without a call" $
+      mapM_
+        ( \limit -> do
+            let limited = cfg {maxIters = limit}
+            (result, requests, dispatched) <- step limited []
+            (requests, dispatched) @?= ([], [])
+            case result of
+              Right (before, reported@(IterationLimitReached s)) -> (s, stepCheckpoint reported) @?= (before, before)
+              other -> assertFailure (show other)
+            (ran, more, _) <- recording [] (start >>= \s -> (s,) <$> runSessionOutcome weatherSignature registry limited s)
+            more @?= []
+            case ran of
+              Right (before, outcome) -> outcome @?= SessionExhausted before
+              other -> assertFailure (show other)
+            -- Compatibility checks precede the budget check.
+            (incompatible, _, _) <- recording [] (start >>= advanceSessionStep weatherSignature (mkRegistry []) limited)
+            assertValidationFailure "incompatible" incompatible
+        )
+        [0, -1],
+    testCase "a run is exhausted after its last exchange, while the step reports the exchange" $ do
+      let limited = cfg {maxIters = 1}
+      (stepped, _, _) <- step limited [Right firstTurn]
+      (ran, requests, dispatched) <- recording [Right firstTurn] (start >>= runSessionOutcome weatherSignature registry limited)
+      case (stepped, ran) of
+        (Right (_, ExchangeCompleted s), Right outcome) -> do
+          outcome @?= SessionExhausted s
+          outcomeCheckpoint outcome @?= s
+        other -> assertFailure (show other)
+      (length requests, dispatched) @?= (1, ["A", "B"]),
+    testCase "a rejection on the last iteration exhausts the run and stays audited" $ do
+      (ran, requests, _) <- recording [Right (mkTextResponse "just text")] (start >>= runSessionOutcome weatherSignature registry cfg {maxIters = 1})
+      length requests @?= 1
+      case ran of
+        Right (SessionExhausted s) -> case reverse (auditHistory s) of
+          Exchange _ [] (Just _) : _ -> counters s @?= (1, 1)
+          other -> assertFailure (show other)
+        other -> assertFailure (show other),
+    testCase "a run continues past a rejection and may answer on its last iteration" $ do
+      (ran, requests, dispatched) <- recording (map Right [mkTextResponse "just text", finalTurn]) (start >>= runSessionOutcome weatherSignature registry cfg {maxIters = 2})
+      case ran of
+        Right outcome@(SessionAnswered answer s) -> do
+          answer @?= expectedWeather
+          outcomeCheckpoint outcome @?= s
+          counters s @?= (2, 2)
+        other -> assertFailure (show other)
+      (length requests, dispatched) @?= (2, []),
+    testCase "paused-or-finished operations agree with the detailed ones" $ do
+      let rejected = mkTextResponse "just text"
+          both script limited old new = do
+            one@(_, _, _) <- recording (map Right script) (start >>= old limited)
+            two <- recording (map Right script) (start >>= new limited)
+            one @?= two
+          stepped limited s = coarseStep <$> advanceSessionStep weatherSignature registry limited s
+          ran limited s = coarseOutcome <$> runSessionOutcome weatherSignature registry limited s
+      mapM_
+        (\(script, limit) -> both script cfg {maxIters = limit} (advanceSession weatherSignature registry) stepped)
+        [([firstTurn], 6), ([rejected], 6), ([finalTurn], 6), ([], 0)]
+      mapM_
+        (\(script, limit) -> both script cfg {maxIters = limit} (runSession weatherSignature registry) ran)
+        [([firstTurn, finalTurn], 6), ([firstTurn, finalTurn], 2), ([rejected, firstTurn, finalTurn], 6), ([firstTurn], 1), ([rejected], 1), ([], 0)],
+    testCase "mapping changes only the answer" $ do
+      (built, _, _) <- recording [] start
+      case built of
+        Left err -> assertFailure (show err)
+        Right s -> do
+          let n = 1 :: Int
+          map (fmap (+ 1)) [ExchangeCompleted s, ProposalRejected "r" s, IterationLimitReached s, FinalAccepted n s]
+            @?= [ExchangeCompleted s, ProposalRejected "r" s, IterationLimitReached s, FinalAccepted 2 s]
+          map (fmap (+ 1)) [SessionAnswered n s, SessionExhausted s] @?= [SessionAnswered 2 s, SessionExhausted s]
+          traverse (\_ -> Nothing :: Maybe Int) (SessionAnswered n s) @?= Nothing
+          traverse (\_ -> Nothing :: Maybe Int) (SessionExhausted s) @?= Just (SessionExhausted s)
+  ]
+  where
+    counters s = (sessionTurns s, sessionIterations s)
+    -- The starting checkpoint and the result of one step from it.
+    step using script = recording script $ do
+      s <- startSession weatherSignature registry using weatherQuestion
+      (s,) <$> advanceSessionStep weatherSignature registry using s
+    -- Issue the next request; its scripted reply need not suit the protocol.
+    requestAgain using = advanceSessionStep weatherSignature registry using
+    coarseStep = \case
+      ExchangeCompleted s -> SessionPaused s
+      ProposalRejected _ s -> SessionPaused s
+      IterationLimitReached s -> SessionPaused s
+      FinalAccepted answer s -> SessionFinished answer s
+    coarseOutcome = \case
+      SessionAnswered answer s -> SessionFinished answer s
+      SessionExhausted s -> SessionPaused s
 
 assertNative :: Request -> Assertion
 assertNative request = do
