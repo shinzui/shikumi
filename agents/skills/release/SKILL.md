@@ -404,6 +404,8 @@ The `release` automation (`automation/release.dhall`) runs `./scripts/record-rel
 the umbrella `shikumi-<version>` tag is pushed. It records project version `<version>` in
 `mori://shinzui/shikumi`, with notes from that version's `shikumi/CHANGELOG.md` section in the
 tagged commit, plus the commit, tag and comparison link. Sibling package tags are not recorded.
+The release is marked breaking only when that section has a `### Breaking` heading or a
+`**Breaking:**` / `**BREAKING**` label, so mark a PVP-major release's breaking changes that way.
 Check it with `mori registry releases shinzui/shikumi`. If the release is missing, the release is
 still out. Run `./scripts/record-release.sh shikumi-<version>` again; it is safe to repeat.
 Mori keeps recorded notes permanently, so the changelog section must hold no secret.
