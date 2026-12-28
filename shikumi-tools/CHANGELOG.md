@@ -21,6 +21,11 @@
   prompt protocol. `startSession`, `react` and `reactWithTrajectory` are unchanged.
 - `ProtocolAuto` accepts the protocol stored in a checkpoint and never converts it. An
   explicit protocol that differs from the stored one still fails before any call.
+- Upgrade `mori://shinzui/baikai/packages/baikai` to `>=0.12.0.0 && <0.13`.
+- Upgrade `mori://shinzui/baikai/packages/baikai-mcp` to `^>=0.1.0.2`.
+- Checkpoints keep a tool result's `progress` when it is still running. Finished
+  results encode as before, and existing checkpoints decode unchanged. The ReAct loop
+  does not run asynchronous tools.
 
 ## 0.5.0.0 — 2026-11-30
 

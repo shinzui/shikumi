@@ -59,9 +59,9 @@ library
 
   build-depends:
     aeson,
-    baikai >=0.11.0.0 && <0.12,
-    baikai-openai >=0.7.4.0 && <0.8,
-    baikai-typesafe >=0.1.0.2 && <0.2,
+    baikai >=0.12.0.0 && <0.13,
+    baikai-openai >=0.8.0.0 && <0.9,
+    baikai-typesafe >=0.1.0.3 && <0.2,
     base >=4.20 && <5,
     bytestring,
     containers,

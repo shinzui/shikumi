@@ -59,11 +59,16 @@ hasOpaqueContinuation :: [B.Message] -> Bool
 hasOpaqueContinuation = any (\case B.AssistantMessage p -> any block (p ^. #content); _ -> False)
   where
     block (B.AssistantThinking t) = opaqueThinking t
+    block (B.AssistantReplay _) = True
     block _ = False
 
 -- | Exact ordered request projection; only message construction timestamps go.
+-- An undeclared wait tool is omitted, so prefixes saved before it existed match.
 contextIdentity :: B.Context -> Value
-contextIdentity c = object ["system" .= (c ^. #systemPrompt), "tools" .= (c ^. #tools), "messages" .= map messageIdentity (V.toList (c ^. #messages))]
+contextIdentity c =
+  object $
+    ["system" .= (c ^. #systemPrompt), "tools" .= (c ^. #tools), "messages" .= map messageIdentity (V.toList (c ^. #messages))]
+      <> maybe [] (\w -> ["waitTool" .= w]) (c ^. #waitTool)
   where
     messageIdentity m = case toJSON m of
       Object fields -> Object (case KM.lookup "contents" fields of Just v -> KM.insert "contents" (dropTimestamp v) fields; Nothing -> fields)
@@ -86,9 +91,12 @@ failure t = Left (ValidationFailure ("ReAct continuation: " <> t <> "; explicitl
 -- | Also check returned Responses replay before tools can execute. Aliases are
 -- compared to replay scope, never to optional observed-provider model evidence.
 validateReplayOrigin :: B.Model -> [B.Message] -> Either ShikumiError ()
-validateReplayOrigin m msgs = mapM_ check [r | B.AssistantMessage p <- msgs, B.AssistantThinking t <- V.toList (p ^. #content), Just r <- [t ^. #replayState]]
+validateReplayOrigin m msgs = mapM_ check (concat [scope b | B.AssistantMessage p <- msgs, b <- V.toList (p ^. #content)])
   where
-    check r = unless (r ^. #replayApi == m ^. #api && r ^. #replayModel == m ^. #modelId) (failure "replay API/model differs from resolved request")
+    scope (B.AssistantThinking t) = [(r ^. #replayApi, r ^. #replayModel) | Just r <- [t ^. #replayState]]
+    scope (B.AssistantReplay r) = [(r ^. #outputReplayApi, r ^. #outputReplayModel)]
+    scope _ = []
+    check origin = unless (origin == (m ^. #api, m ^. #modelId)) (failure "replay API/model differs from resolved request")
 
 validateRequestContinuation :: B.Model -> B.Context -> B.Options -> Either ShikumiError ()
 validateRequestContinuation m c o = do
@@ -109,6 +117,7 @@ validateRequestContinuation m c o = do
     prefixMatches (Object old) (Object new) =
       KM.lookup "system" old == KM.lookup "system" new
         && KM.lookup "tools" old == KM.lookup "tools" new
+        && KM.lookup "waitTool" old == KM.lookup "waitTool" new
         && case (KM.lookup "messages" old, KM.lookup "messages" new) of
           (Just (Array before), Just (Array after)) -> V.length before <= V.length after && before == V.take (V.length before) after
           _ -> False

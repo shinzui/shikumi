@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Upgrade `mori://shinzui/baikai/packages/baikai` to `>=0.12.0.0 && <0.13`.
+
 ## 0.3.1.1 — 2026-11-23
 
 ### Changed

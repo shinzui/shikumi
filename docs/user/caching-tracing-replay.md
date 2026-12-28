@@ -71,7 +71,7 @@ cacheKey :: Model -> Context -> Options -> CacheKey
 The key is a **BLAKE3 256-bit digest over a canonical JSON serialization** of everything that
 defines the request: a version string, model id, provider, API kind, base URL, model default
 headers, compatibility shim, system prompt, messages, tools, tool choice, temperature, max
-tokens, per-call headers, speed, thinking, and response format. Message construction timestamps are
+tokens, per-call headers, speed, thinking, response format, and a declared wait tool. Message construction timestamps are
 stripped before hashing because they are local bookkeeping, not provider-visible prompt
 content. API keys, timeouts, response ids, latency, and per-call metadata are excluded.
 Canonical means object keys sorted by Unicode code point, no insignificant whitespace, UTF-8.

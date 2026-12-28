@@ -320,6 +320,11 @@ keyTests =
           ( cacheKey fixModel fixCtx fixOpts
               /= cacheKey (fixModel & #compat .~ CompatAnthropicMessages defaultAnthropicMessagesCompat) fixCtx fixOpts
           ),
+      testCase "a declared wait tool changes the key" $ do
+        let keyFor w = cacheKey fixModel (fixCtx & #waitTool .~ w) fixOpts
+            unlimited = keyFor (Just B.defaultWaitTool)
+            limited = keyFor (Just (B.WaitTool (Just 60)))
+        assertBool "the wait tool and its limit must be part of the key" (unlimited /= keyFor Nothing && limited /= unlimited),
       testCase "message timestamps do not affect the key" $ do
         let t1 = read "2026-01-01 00:00:00 UTC" :: UTCTime
             t2 = read "2026-06-30 12:34:56 UTC" :: UTCTime
@@ -374,6 +379,11 @@ sqliteTests =
                 & #message . #usage . #cost . #basis .~ BC.CostBasis (Set.singleton BC.StandardTokenRates) (Set.singleton BC.CacheWriteUsageNotReported)
                 & #message . #usage . #availability .~ Just (BU.UsageAvailability (Set.singleton BU.CacheWriteUsage) False (Set.singleton (BU.BillingSpeed "fast")))
         eitherDecode (encode response) @?= Right response,
+      testCase "tool reports are never written to response JSON" $ do
+        let report = B.ToolReport (B.Reported [B.RefusedTool Nothing (Just (B.Command "secret-command"))]) B.ClaudeSuccess
+            response = emptyResponse & #toolReport .~ report
+        toJSON response @?= toJSON emptyResponse
+        eitherDecode (encode response) @?= Right emptyResponse,
       testCase "legacy usage JSON without billing metadata still decodes" $ do
         let legacy = case toJSON BU.zeroUsage of
               Object fields -> Object (KM.delete "availability" (KM.mapWithKey (\k v -> if k == "cost" then stripBasis v else v) fields))
@@ -476,6 +486,16 @@ memoizeTests =
         n <- readIORef ref
         n @?= 1
         r1 @?= r2,
+      testCase "an in-memory hit does not replay the original call's tool report" $ do
+        tv <- newMemoryCache
+        ref <- newIORef 0
+        let report = B.ToolReport (B.Reported []) B.ClaudeSuccess
+        result <-
+          runEff . runErrorNoCallStack @ShikumiError . runConcurrent . runTime . runCacheMemory tv . runCountingLLM ref (stubResponse & #toolReport .~ report) . cachedLLM $ do
+            a <- complete fixModel fixCtx fixOpts
+            b <- complete fixModel fixCtx fixOpts
+            pure (a ^. #toolReport, b ^. #toolReport)
+        result @?= Right (report, B.emptyToolReport),
       testCase "two different requests contact the provider twice" $ do
         tv <- newMemoryCache
         ref <- newIORef 0

@@ -26,7 +26,7 @@ tests =
         fmap (fmap renderToolOutput) rich @?= plain,
       testCase "structured-only dynamic output is preserved and visible" $ do
         let value = object ["answer" .= (42 :: Int)]
-            output = ToolOutput (B.ToolResult V.empty False) (Just value) [value]
+            output = ToolOutput (B.toolResultBlocks V.empty False) (Just value) [value]
             reg = mkRegistry [mkDynTool "dynamic" "runtime" (object []) (\_ -> pure (Right output))]
             call = B.ToolCall "A" "dynamic" (object [])
         actual <- runEffScript [] (runToolCallOutput reg call)
@@ -40,7 +40,7 @@ tests =
       testCase "mixed native blocks retain images and error flag" $ do
         let img = B.emptyImageContent & #imageData .~ "bytes" & #mimeType .~ "image/png"
             blocks = V.fromList [B.ToolResultText (B.TextContent "caption"), B.ToolResultImage img]
-            output = ToolOutput (B.ToolResult blocks True) Nothing []
+            output = ToolOutput (B.toolResultBlocks blocks True) Nothing []
         case toolOutputMessage (B.ToolCall "A" "tool" (object [])) output of
           B.ToolResultMessage p -> do
             p ^. #content @?= blocks

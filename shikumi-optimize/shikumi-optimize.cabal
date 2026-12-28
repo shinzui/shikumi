@@ -81,7 +81,7 @@ library
 
   build-depends:
     aeson >=2.2 && <2.3,
-    baikai >=0.11.0.0 && <0.12,
+    baikai >=0.12.0.0 && <0.13,
     base >=4.20 && <5,
     containers >=0.6 && <0.9,
     effectful >=2.6 && <2.8,
@@ -134,7 +134,7 @@ test-suite shikumi-optimize-test
 
   build-depends:
     aeson,
-    baikai >=0.11.0.0 && <0.12,
+    baikai >=0.12.0.0 && <0.13,
     base,
     containers,
     effectful,

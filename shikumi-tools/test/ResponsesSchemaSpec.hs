@@ -77,7 +77,7 @@ tests =
             bodies,
       testCase "unsupported stop and image tool output fail before HTTP" $
         withResponsesFixture [] $ \f -> do
-          let badImage = B.ToolResultMessage (B.ToolResultPayload "call" "lookup" (V.singleton (B.ToolResultImage (B.ImageContent "bytes" "image/png"))) False Nothing)
+          let badImage = B.ToolResultMessage (B.ToolResultPayload "call" "lookup" (V.singleton (B.ToolResultImage (B.ImageContent "bytes" "image/png"))) False B.ToolFinished Nothing)
           -- Both failures are exercised through the released mapper.
           a <-
             runEff . runErrorNoCallStack @ShikumiError . L.runLLMWith (registry f) $

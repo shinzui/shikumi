@@ -147,7 +147,7 @@ singleTool =
               (_, invoke) <- scripted (Right (McpCompleted (resultOf [] structured False)))
               t <- adaptOrFail "srv" (remoteTool "calc") invoke
               r <- runTool t (object [])
-              r @?= Right (Right (ToolOutput (B.ToolResult V.empty False) expected []))
+              r @?= Right (Right (ToolOutput (B.toolResultBlocks V.empty False) expected []))
         expect (StructuredContent (object ["sum" .= (3 :: Int)])) (Just (object ["sum" .= (3 :: Int)]))
         expect (StructuredContent Null) (Just Null)
         expect NoStructuredContent Nothing,
@@ -174,7 +174,7 @@ singleTool =
           @?= Right
             ( Right
                 ( ToolOutput
-                    (B.ToolResult (V.fromList [B.ToolResultText (B.TextContent "caption"), B.ToolResultImage (B.ImageContent "hi" "image/png")]) False)
+                    (B.toolResultBlocks (V.fromList [B.ToolResultText (B.TextContent "caption"), B.ToolResultImage (B.ImageContent "hi" "image/png")]) False)
                     (Just structured)
                     [badImage, audio, link, unknown]
                 )
@@ -451,7 +451,7 @@ agent =
           case [t | t <- d.tools, t.publicName == "mcp__fixture__add"] of
             [t] -> do
               r <- runTool t.tool (object ["a" .= (2 :: Int), "b" .= (3 :: Int)])
-              r @?= Right (Right (ToolOutput (B.ToolResult V.empty False) (Just (object ["sum" .= (5 :: Int)])) []))
+              r @?= Right (Right (ToolOutput (B.toolResultBlocks V.empty False) (Just (object ["sum" .= (5 :: Int)])) []))
             _ -> assertFailure "add not discovered",
       testCase "a call lost mid-flight ends the run and is sent once" $
         withFixture $ \calls c -> do

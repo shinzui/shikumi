@@ -39,7 +39,7 @@ tests =
         validateRequestContinuation model timestamped options @?= Right ()
         mapM_
           (\c -> assertRejected (validateRequestContinuation model c options))
-          [context & #systemPrompt .~ Just "different", context & #messages .~ V.reverse (context ^. #messages), context & #tools .~ V.singleton B.emptyTool],
+          [context & #systemPrompt .~ Just "different", context & #messages .~ V.reverse (context ^. #messages), context & #tools .~ V.singleton B.emptyTool, context & #waitTool .~ Just B.defaultWaitTool],
       testCase "unknown and malformed expectations reject opaque history" $ do
         assertRejected (validateRequestContinuation model context B.emptyOptions)
         assertRejected (validateRequestContinuation model context (stampContinuation Nothing Nothing B.emptyOptions))
@@ -67,6 +67,15 @@ tests =
         let replay = B.ThinkingReplay B.OpenAIResponses "other" V.empty
             msg = B.AssistantMessage (B.emptyResponse ^. #message & #content .~ V.singleton (B.AssistantThinking (B.ThinkingContent "" Nothing False (Just replay))))
         assertRejected (validateReplayOrigin model [msg]),
+      testCase "opaque Responses replay blocks are guarded like reasoning" $ do
+        let replay = B.OutputItemReplay (model ^. #api) (model ^. #modelId) (String "item")
+            msgFor r = B.AssistantMessage (B.emptyResponse ^. #message & #content .~ V.singleton (B.AssistantReplay r))
+            ctx = B.emptyContext & #messages .~ V.singleton (msgFor replay)
+        hasOpaqueContinuation [msgFor replay] @?= True
+        assertRejected (validateRequestContinuation model ctx B.emptyOptions)
+        validateReplayOrigin model [msgFor replay] @?= Right ()
+        assertRejected (validateReplayOrigin model [msgFor (replay & #outputReplayModel .~ "other")])
+        assertRejected (validateReplayOrigin model [msgFor (replay & #outputReplayApi .~ B.OpenAIResponses)]),
       testCase "credentials never enter request-origin records" $ do
         requestOrigin (model & #baseUrl .~ "https://user:secret@provider.example") @?= Nothing
         requestOrigin (model & #baseUrl .~ "https://provider.example?key=secret") @?= Nothing

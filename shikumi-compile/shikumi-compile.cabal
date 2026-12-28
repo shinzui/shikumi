@@ -81,7 +81,7 @@ test-suite shikumi-compile-test
 
   build-depends:
     aeson,
-    baikai >=0.11.0.0 && <0.12,
+    baikai >=0.12.0.0 && <0.13,
     base,
     bytestring,
     effectful,

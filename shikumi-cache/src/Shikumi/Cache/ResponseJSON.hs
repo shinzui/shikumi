@@ -26,7 +26,7 @@
 --   * t'AssistantPayload' uses @defaultOptions@ (matching baikai's
 --     @deriving anyclass ToJSON@).
 --   * t'Response' is written out by hand with the same keys @defaultOptions@
---     produced, minus @evidence@ — see below.
+--     produced, minus @evidence@ and @toolReport@ — see below.
 --
 -- __t'Response' does not cache its t'Baikai.Evidence.ModelCallEvidence'.__ Since
 -- baikai 0.5 a t'Response' may carry the evidence record for the call that
@@ -38,6 +38,10 @@
 -- Dropping it also keeps the encoding byte-identical to what pre-0.5 shikumi
 -- wrote, so cache entries written by an older build still read back.
 --
+-- The same holds for baikai 0.12's @toolReport@: it describes one invocation's tool
+-- refusals and may name commands and files, so it is never written to a cache or a
+-- trace. A decoded t'Response' has 'emptyToolReport', which claims no coverage.
+--
 -- This module is the __single home__ for these orphans across the whole
 -- framework. EP-7's @Shikumi.Trace.ResponseJSON@ re-exports them from here rather
 -- than defining its own copy, so no module that imports both the cache and the
@@ -47,6 +51,7 @@ module Shikumi.Cache.ResponseJSON () where
 import Baikai.Cost (Cost (..), CostBreakdown (..))
 import Baikai.Message (AssistantPayload (..))
 import Baikai.Response (Response (..))
+import Baikai.ToolPolicy (emptyToolReport)
 import Baikai.Usage (Usage (..))
 import Data.Aeson
   ( FromJSON (parseJSON),
@@ -109,7 +114,8 @@ instance ToJSON Response where
         responseId = rid,
         latencyMs = ms,
         errorInfo = e,
-        evidence = _
+        evidence = _,
+        toolReport = _
       } =
       object
         [ "message" .= m,
@@ -139,5 +145,6 @@ instance FromJSON Response where
           responseId = rid,
           latencyMs = ms,
           errorInfo = e,
-          evidence = Nothing
+          evidence = Nothing,
+          toolReport = emptyToolReport
         }

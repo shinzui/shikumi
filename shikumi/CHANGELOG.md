@@ -20,6 +20,18 @@
 
 - `renderEvidenceRequest` takes the node's side questions. `Params` has two more
   fields; construct it from `emptyParams` with record updates.
+- Upgrade `mori://shinzui/baikai/packages/baikai` to `>=0.12.0.0 && <0.13`.
+- Upgrade `mori://shinzui/baikai/packages/baikai-claude` to `>=0.8.0.0 && <0.9`.
+- Upgrade `mori://shinzui/baikai/packages/baikai-effectful` to `>=0.5.0.2 && <0.6`.
+- Upgrade `mori://shinzui/baikai/packages/baikai-openai` to `>=0.8.0.0 && <0.9`.
+- Baikai now drops `temperature` on every Claude Messages model, so the
+  temperature schedules of `majorityVote` and `bestOfN` have no effect there.
+  Repeated samples still make separate calls.
+- Continuation guards treat Baikai's opaque `AssistantReplay` blocks like
+  reasoning, and a changed `Context.waitTool` breaks the protected prefix.
+  Prefixes saved in existing checkpoints still match.
+- `responseFromEvents` and `atomicEventsFromResponse` keep a response's
+  `toolReport`.
 
 ## 0.5.1.1 — 2026-11-23
 

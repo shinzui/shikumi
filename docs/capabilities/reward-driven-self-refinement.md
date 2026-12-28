@@ -42,6 +42,8 @@ answer. Each module composes because it is built as a normal embedded
 ## Limits
 
 - A reward is application-supplied and only as trustworthy as its scoring rule.
+- Claude Messages models ignore temperature, because Baikai drops it for them, so
+  `bestOfN` attempts there differ only by the model's own sampling.
 - Refinement makes additional LM calls and therefore remains subject to the
   retry, routing, and optimistic budget semantics in
   [CAP-4](resilient-runtime-routing.md).

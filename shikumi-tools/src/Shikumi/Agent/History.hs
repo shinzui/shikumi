@@ -212,6 +212,7 @@ renderSummaryEntry (Exchange p outputs correction) = T.intercalate "\n" (map blo
       | t ^. #redacted = "[redacted reasoning omitted]"
       | otherwise = t ^. #thinking <> "\n[reasoning continuation omitted]"
     block (B.AssistantData _) = "[structured data omitted]"
+    block (B.AssistantReplay _) = "[reasoning continuation omitted]"
     block (B.AssistantToolCall c) = c ^. #name <> " " <> jsonText (c ^. #arguments)
     output (c, o) =
       c ^. #name
@@ -286,9 +287,13 @@ encodeEntry (Exchange p outputs correction) =
       "stop" .= (p ^. #stopReason),
       "error" .= (p ^. #errorMessage),
       "usage" .= encodeUsage (p ^. #usage),
-      "results" .= [object ["call" .= c, "blocks" .= (result r ^. #content), "isError" .= (result r ^. #isError), "structured" .= structuredContent r, "extensions" .= extensionBlocks r] | (c, r) <- outputs],
+      "results" .= [object (["call" .= c, "blocks" .= (result r ^. #content), "isError" .= (result r ^. #isError), "structured" .= structuredContent r, "extensions" .= extensionBlocks r] <> progressField (result r ^. #progress)) | (c, r) <- outputs],
       "correction" .= correction
     ]
+  where
+    -- Omitted when finished, so existing checkpoints re-encode unchanged.
+    progressField B.ToolFinished = []
+    progressField p' = ["progress" .= p']
 
 parseEntry :: Value -> Parser HistoryEntry
 parseEntry = withObject "HistoryEntry" $ \o -> do
@@ -301,7 +306,7 @@ parseEntry = withObject "HistoryEntry" $ \o -> do
         <*> ( o .: "results"
                 >>= traverse
                   ( withObject "result" $ \r ->
-                      (,) <$> r .: "call" <*> (ToolOutput <$> (B.ToolResult <$> r .: "blocks" <*> r .: "isError") <*> r .: "structured" <*> r .: "extensions")
+                      (,) <$> r .: "call" <*> (ToolOutput <$> (B.ToolResult <$> r .: "blocks" <*> r .: "isError" <*> r .:? "progress" .!= B.ToolFinished) <*> r .: "structured" <*> r .: "extensions")
                   )
             )
         <*> o .: "correction"

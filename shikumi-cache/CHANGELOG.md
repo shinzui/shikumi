@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Changed
+
+- Upgrade `mori://shinzui/baikai/packages/baikai` to `>=0.12.0.0 && <0.13`.
+- Cache keys change for models that carry Anthropic Messages or OpenAI Responses
+  compatibility settings, because Baikai added fields to both. Their cached entries
+  miss once and traces recorded against them must be recorded again. Other keys are
+  unchanged.
+- Response JSON never contains Baikai's `toolReport`, which can name commands and
+  files. A cache hit on any backend has `emptyToolReport`.
+
+### Fixed
+
+- `cacheKey` includes a declared `Context.waitTool`, so requests that differ only in
+  the wait tool no longer share an entry.
+
 ## 0.2.1.2 — 2026-11-23
 
 ### Changed

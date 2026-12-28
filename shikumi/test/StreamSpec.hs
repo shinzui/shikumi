@@ -12,15 +12,19 @@ import Baikai
   ( AssistantContent (..),
     AssistantMessageEvent (..),
     BlockEndPayload (..),
+    CompletionReport (..),
     DataContent (..),
     DataEndPayload (..),
     DeltaPayload (..),
     IndexPayload (..),
     Message (..),
+    RefusalReport (..),
     Response,
     StartPayload (..),
     StopReason (..),
     TerminalPayload (..),
+    ToolRefusal (..),
+    ToolReport (..),
     doneTerminal,
     emptyContext,
     emptyModel,
@@ -154,7 +158,10 @@ tests =
         fmap (\r' -> r' ^. #responseId) (responseFromEvents emptyModel [block, terminal]) @?= Right (Just "response-id")
         case atomicEventsFromResponse r of
           Just events -> fmap (\r' -> r' ^. #message . #content) (responseFromEvents emptyModel events) @?= Right (r ^. #message . #content)
-          Nothing -> error "structured replay fixture",
+          Nothing -> error "structured replay fixture"
+        let report = ToolReport (Reported [RefusedTool Nothing Nothing]) ClaudeSuccess
+            reported = r & #toolReport .~ report
+        fmap (^. #toolReport) (maybe (error "structured replay fixture") (responseFromEvents emptyModel) (atomicEventsFromResponse reported)) @?= Right report,
       testCase "M1: streamComplete folds deltas into field chunks and assembles the response" $ do
         ref <- newIORef [streamEventsFor ["Hel", "lo"] "Hello"]
         rec <- newIORef []

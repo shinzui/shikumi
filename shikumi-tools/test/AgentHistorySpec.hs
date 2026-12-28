@@ -50,7 +50,7 @@ cfg :: ReActConfig
 cfg = defaultReActConfig {protocol = ProtocolNative, compaction = CompactionConfig 0 4 False}
 
 rich :: ToolOutput
-rich = ToolOutput (B.ToolResult (V.singleton (B.ToolResultImage (B.ImageContent "image bytes" "image/png"))) False) (Just (object ["n" .= (42 :: Int)])) [object ["resource" .= String "uri"]]
+rich = ToolOutput (B.toolResultImage (B.ImageContent "image bytes" "image/png")) (Just (object ["n" .= (42 :: Int)])) [object ["resource" .= String "uri"]]
 
 registry :: ToolRegistry
 registry = mkRegistry [dynamic "A", dynamic "B"]
@@ -544,6 +544,19 @@ tests =
         (result, _, _) <- recording [Right firstTurn] (start >>= advanceSession weatherSignature registry cfg >>= paused)
         case result of
           Right s -> decodeSession (stripBilling (encodeSession s)) @?= Right s
+          Left err -> assertFailure (show err),
+      testCase "tool progress round-trips and is omitted when finished" $ do
+        let checkpoint progress = do
+              let output = rich {result = result rich & #progress .~ progress}
+              s <- newSession "native" Null Null "question"
+              appendExchange (firstTurn ^. #message) [(c, output) | B.AssistantToolCall c <- V.toList (firstTurn ^. #message . #content)] Nothing False s
+            mentions t = T.isInfixOf t . T.pack . show . encodeSession
+        case (,) <$> checkpoint B.ToolFinished <*> checkpoint B.ToolRunning of
+          Right (finished, running) -> do
+            decodeSession (encodeSession finished) @?= Right finished
+            decodeSession (encodeSession running) @?= Right running
+            assertBool "finished results keep the existing encoding" (not (mentions "progress" finished))
+            assertBool "running results are recorded" (mentions "running" running)
           Left err -> assertFailure (show err),
       testCase "context retry is bounded" $ do
         let compactCfg = cfg {compaction = CompactionConfig 0 1 True}

@@ -305,6 +305,7 @@ responseFromEvents model evs = case reverse evs of
                     & #message .~ payload
                     & #responseId .~ (tp ^. #responseId)
                     & #evidence .~ (tp ^. #evidence)
+                    & #toolReport .~ (tp ^. #toolReport)
                     & #latencyMs .~ latency
                 )
     _ -> malformed "terminal is not an assistant message"
@@ -325,7 +326,7 @@ atomicEventsFromResponse resp
       Just $
         [EventStart (StartPayload (AssistantMessage skeleton) (resp ^. #responseId))]
           ++ concat [block i b | (i, b) <- zip [0 ..] (V.toList (payload ^. #content))]
-          ++ [EventDone (doneTerminal (resp ^. #evidence) (resp ^. #responseId) (payload ^. #stopReason) (AssistantMessage payload))]
+          ++ [EventDone (doneTerminal (resp ^. #evidence) (resp ^. #responseId) (payload ^. #stopReason) (AssistantMessage payload) & #toolReport .~ (resp ^. #toolReport))]
   where
     payload = resp ^. #message
     skeleton = payload & #content .~ V.empty

@@ -242,6 +242,10 @@ with a custom reducer, for outputs that are not usefully `Eq`.
 > un-routed run leaves the schedule inert). `runProgram` and `runProgramConc` produce the same
 > set of per-sample temperatures. See
 > [Effects & the runtime → Ambient model routing](./effects-and-runtime.md#ambient-model-routing).
+>
+> Claude Messages models are the exception. Anthropic's current API version rejects
+> `temperature`, so Baikai 0.12 drops it on every Claude model. The samples are still separate
+> calls, but the schedule does not vary them.
 
 ### Ensemble
 
@@ -284,7 +288,7 @@ multiChainComparison
 ```
 
 - **`bestOfN n threshold reward p`** — run `p` up to `n` times at *spread* sampling temperatures
-  (so the attempts genuinely differ), score each output, and return the highest-scoring one —
+  (so the attempts genuinely differ, except on Claude models, which ignore temperature), score each output, and return the highest-scoring one —
   short-circuiting as soon as one clears `threshold`.
 - **`refine n threshold reward p`** — run `p`; on a sub-threshold output, ask an LM to write a
   textual critique ("advice") and feed it into the next attempt, returning the best seen. Where

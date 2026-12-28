@@ -58,5 +58,7 @@ wrote.
   entirely. Decision probability content is part of the response and remains
   reusable, as described in
   [CAP-40 persistent decision settings](persistent-decision-settings.md).
+- A hit on any backend also clears Baikai's per-invocation tool report, so it claims
+  no refusal coverage. The report can name commands and files, and is never persisted.
 - The SQLite backend is process-persistent, but callers still own database-file
   placement and lifecycle.

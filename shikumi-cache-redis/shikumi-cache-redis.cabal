@@ -60,7 +60,7 @@ test-suite shikumi-cache-redis-test
     -with-rtsopts=-N
 
   build-depends:
-    baikai >=0.11.0.0 && <0.12,
+    baikai >=0.12.0.0 && <0.13,
     base,
     bytestring,
     effectful,

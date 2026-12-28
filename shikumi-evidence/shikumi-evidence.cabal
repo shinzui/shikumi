@@ -68,7 +68,7 @@ library
 
   build-depends:
     aeson >=2.2 && <2.3,
-    baikai >=0.11.0.0 && <0.12,
+    baikai >=0.12.0.0 && <0.13,
     base >=4.20 && <5,
     blake3 >=0.3 && <0.4,
     bytestring >=0.11 && <0.13,
@@ -111,7 +111,7 @@ test-suite shikumi-evidence-test
 
   build-depends:
     aeson,
-    baikai >=0.11.0.0 && <0.12,
+    baikai >=0.12.0.0 && <0.13,
     base,
     bytestring,
     containers,

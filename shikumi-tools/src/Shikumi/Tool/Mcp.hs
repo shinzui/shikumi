@@ -250,7 +250,7 @@ mcpToolFor s t invoke = checkServer s >> mcpToolNamed (mcpToolName s t.name) t i
 mcpToolOutput :: McpToolResult -> ToolOutput
 mcpToolOutput r =
   ToolOutput
-    { result = B.ToolResult (V.fromList [b | Left b <- blocks]) r.isError,
+    { result = B.toolResultBlocks (V.fromList [b | Left b <- blocks]) r.isError,
       structuredContent = case r.structured of
         StructuredContent v -> Just v
         NoStructuredContent -> Nothing,

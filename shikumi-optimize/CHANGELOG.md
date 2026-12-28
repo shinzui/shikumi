@@ -24,6 +24,10 @@
   `SideQuestionsConfig` (re-exported from `Shikumi.Optimize.SideQuestions`).
 - Add `replayStoreSize` and `runResponsesWith` to `Shikumi.Optimize.ReAnchor.Replay`.
 
+### Changed
+
+- Upgrade `mori://shinzui/baikai/packages/baikai` to `>=0.12.0.0 && <0.13`.
+
 ## 0.4.0.0 — 2026-11-23
 
 ### Breaking

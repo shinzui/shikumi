@@ -83,8 +83,9 @@ requestToCanonicalValue = requestToCanonicalValueVersioned currentKeyVersion
 -- @api, baseUrl, compat, maxTokens, messages, model, modelHeaders,
 -- optionsHeaders, provider, responseFormat, systemPrompt, temperature,
 -- thinking, toolChoice, tools, version@. 'canonicalJSON' sorts the keys, so the
--- listing order here is irrelevant. Explicit inference speed adds @speed@;
--- an absent preference preserves the existing key encoding.
+-- listing order here is irrelevant. Explicit inference speed adds @speed@
+-- and a declared wait tool adds @waitTool@; when absent, the existing key
+-- encoding is preserved.
 requestToCanonicalValueVersioned :: Text -> Model -> Context -> Options -> Value
 requestToCanonicalValueVersioned version m ctx opts =
   object $
@@ -106,6 +107,7 @@ requestToCanonicalValueVersioned version m ctx opts =
       "responseFormat" .= toJSON (opts ^. #responseFormat)
     ]
       <> maybe [] (\speed -> ["speed" .= speed]) (opts ^. #speed)
+      <> maybe [] (\wait -> ["waitTool" .= wait]) (ctx ^. #waitTool)
   where
     -- Normalize the Double through Scientific so two requests that are == in
     -- temperature serialize identically regardless of how the Double was built.

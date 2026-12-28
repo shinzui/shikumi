@@ -29,7 +29,7 @@ module Shikumi.Cache
   )
 where
 
-import Baikai (Response, StopReason (ErrorReason))
+import Baikai (Response, StopReason (ErrorReason), emptyToolReport)
 import Control.Lens ((&), (.~), (^.))
 import Control.Monad (when)
 import Data.Generics.Labels ()
@@ -117,7 +117,7 @@ cachedLLMWith cfg = interpose $ \env -> \case
           Just cr
             | keyVersion cr == currentKeyVersion,
               fresh (entryTTL cfg) now (storedAt cr) ->
-                pure (response cr & #evidence .~ Nothing)
+                pure (response cr & #evidence .~ Nothing & #toolReport .~ emptyToolReport)
           _ -> do
             resp <- complete model ctx opts
             stored <- getCurrentTime
